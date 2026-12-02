@@ -287,7 +287,8 @@ impl Ledger {
         for slot in self.slots.iter() {
             let mut s = lock(&slot.shard);
             let map = Arc::clone(&s.map);
-            *s = Shard::new(self.local, map);
+            let caps = Arc::clone(&s.caps);
+            *s = Shard::new(self.local, map, caps);
             self.publish(slot, &s);
             lock(&slot.quota).clear();
         }
@@ -333,6 +334,7 @@ mod tests {
             class: 1,
             timeout: Duration::from_secs(60),
             need: Resources::default().with(Resource::Cpu, 1.0),
+            resource_need: Default::default(),
             body: b"t".to_vec(),
         }
     }

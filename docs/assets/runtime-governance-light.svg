@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 460" width="860" height="460" role="img" aria-label="Unified Adaptive Resource Governance &amp; Zero-Oversubscription" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title>Unified Adaptive Resource Governance &amp; Zero-Oversubscription</title>
+<text x="0" y="22" fill="#0b0b0b" font-size="17" font-weight="600" text-anchor="start">Unified Adaptive Resource Governance &amp; Zero-Oversubscription</text>
+<text x="0" y="44" fill="#52514e" font-size="13" font-weight="400" text-anchor="start">pagesift-net::resources and pagesift-flow::Admission coordinate CPU, memory, and GPU budgets across YOLOW crates.</text>
+<rect x="0" y="66" width="266" height="314" rx="6" fill="#2a78d6" stroke="#2a78d6" stroke-width="1.5" fill-opacity="0.05"/>
+<text x="12" y="86" fill="#2a78d6" font-size="11" font-weight="600" text-anchor="start">1. RESOURCE SENSING</text>
+<text x="12" y="102" fill="#52514e" font-size="11" font-weight="400" text-anchor="start">pagesift-net::resources</text>
+<rect x="12" y="114" width="242" height="54" rx="5" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="22" y="132" fill="#0b0b0b" font-size="11.5" font-weight="600" text-anchor="start">ExecutionBudget</text>
+<text x="22" y="147" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">max_cpu_threads, memory_cap_bytes,</text>
+<text x="22" y="160" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">gpu_vram_cap_bytes, deadline_ms</text>
+<rect x="12" y="178" width="242" height="54" rx="5" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="22" y="196" fill="#0b0b0b" font-size="11.5" font-weight="600" text-anchor="start">4-Level MemoryPressure</text>
+<text x="22" y="211" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">Normal (100%) -&gt; Elevated (3/4)</text>
+<text x="22" y="224" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">-&gt; High (1/2) -&gt; Critical (1 thread)</text>
+<rect x="12" y="242" width="242" height="54" rx="5" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="22" y="260" fill="#0b0b0b" font-size="11.5" font-weight="600" text-anchor="start">Cgroup &amp; Linux PSI</text>
+<text x="22" y="275" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">Reads cgroup v1/v2 limits +</text>
+<text x="22" y="288" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">/proc/pressure/memory (some/full)</text>
+<rect x="12" y="306" width="242" height="54" rx="5" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="22" y="324" fill="#0b0b0b" font-size="11.5" font-weight="600" text-anchor="start">RestTracker (BOCPD + Welford)</text>
+<text x="22" y="339" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">Dual-scale headroom prediction +</text>
+<text x="22" y="352" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">register_pressure_hook(trim_memory)</text>
+<rect x="297" y="66" width="266" height="314" rx="6" fill="#eb6834" stroke="#eb6834" stroke-width="1.5" fill-opacity="0.05"/>
+<text x="309" y="86" fill="#eb6834" font-size="11" font-weight="600" text-anchor="start">2. UNIFIED ADMISSION</text>
+<text x="309" y="102" fill="#52514e" font-size="11" font-weight="400" text-anchor="start">pagesift-flow (Admission &amp; Pool)</text>
+<rect x="309" y="114" width="242" height="54" rx="5" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="319" y="132" fill="#0b0b0b" font-size="11.5" font-weight="600" text-anchor="start">Admission &amp; ShadowPrices</text>
+<text x="319" y="147" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">Joint M/M/c pricing across CPU,</text>
+<text x="319" y="160" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">Politeness, Memory &amp; Browser tabs</text>
+<rect x="309" y="178" width="242" height="54" rx="5" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="319" y="196" fill="#0b0b0b" font-size="11.5" font-weight="600" text-anchor="start">ComputePermit (CAS)</text>
+<text x="319" y="211" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">Reserves external_cpu_reserved;</text>
+<text x="319" y="224" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">prevents nested pool oversubscription</text>
+<rect x="309" y="242" width="242" height="54" rx="5" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="319" y="260" fill="#0b0b0b" font-size="11.5" font-weight="600" text-anchor="start">GpuPermit &amp; gpu_shadow_price</text>
+<text x="319" y="275" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">VRAM cap CAS + OOM split penalty;</text>
+<text x="319" y="288" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">returns Infinity when VRAM cap = 0</text>
+<rect x="309" y="306" width="242" height="54" rx="5" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="319" y="324" fill="#0b0b0b" font-size="11.5" font-weight="600" text-anchor="start">cpu::Pool, Gate &amp; ring</text>
+<text x="319" y="339" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">NUMA node-pinned workers, dynamic</text>
+<text x="319" y="352" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">Gate, 128B InlineJob BoundedRing</text>
+<rect x="594" y="66" width="266" height="314" rx="6" fill="#1baf7a" stroke="#1baf7a" stroke-width="1.5" fill-opacity="0.05"/>
+<text x="606" y="86" fill="#1baf7a" font-size="11" font-weight="600" text-anchor="start">3. BOUNDED YOLOW EXECUTION</text>
+<text x="606" y="102" fill="#52514e" font-size="11" font-weight="400" text-anchor="start">Zero Internal Pool Conflicts</text>
+<rect x="606" y="114" width="242" height="54" rx="5" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="616" y="132" fill="#0b0b0b" font-size="11.5" font-weight="600" text-anchor="start">yolow64 (pagesift-base64)</text>
+<text x="616" y="147" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">Compile-time guard ensures</text>
+<text x="616" y="160" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">parallel feature remains disabled</text>
+<rect x="606" y="178" width="242" height="54" rx="5" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="616" y="196" fill="#0b0b0b" font-size="11.5" font-weight="600" text-anchor="start">yolowzstd (compress / office)</text>
+<text x="616" y="211" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">threads = 1 in pool; TLS trim &gt; 4 MiB;</text>
+<text x="616" y="224" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">High pressure caps prealloc at 64 KiB</text>
+<rect x="606" y="242" width="242" height="54" rx="5" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="616" y="260" fill="#0b0b0b" font-size="11.5" font-weight="600" text-anchor="start">yolowpdf-infer (pagesift-infer)</text>
+<text x="616" y="275" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">effective_cpu_fanout(max_cpu_threads)</text>
+<text x="616" y="288" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">+ scoped_with_budget CPU fallback</text>
+<rect x="606" y="306" width="242" height="54" rx="5" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="616" y="324" fill="#0b0b0b" font-size="11.5" font-weight="600" text-anchor="start">yolowpdf-gpu / ocr (gpu / pdf)</text>
+<text x="616" y="339" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">gpu_vram_cap_bytes == 0 skips CUDA;</text>
+<text x="616" y="352" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">PdfBudget + BudgetedOcr clamp limits</text>
+<line x1="266" y1="141" x2="292" y2="141" stroke="#52514e" stroke-width="1.5"/>
+<polygon points="291,137 291,145 297,141" fill="#52514e"/>
+<line x1="563" y1="141" x2="589" y2="141" stroke="#52514e" stroke-width="1.5"/>
+<polygon points="588,137 588,145 594,141" fill="#52514e"/>
+<line x1="266" y1="205" x2="292" y2="205" stroke="#52514e" stroke-width="1.5"/>
+<polygon points="291,201 291,209 297,205" fill="#52514e"/>
+<line x1="563" y1="205" x2="589" y2="205" stroke="#52514e" stroke-width="1.5"/>
+<polygon points="588,201 588,209 594,205" fill="#52514e"/>
+<line x1="266" y1="269" x2="292" y2="269" stroke="#52514e" stroke-width="1.5"/>
+<polygon points="291,265 291,273 297,269" fill="#52514e"/>
+<line x1="563" y1="269" x2="589" y2="269" stroke="#52514e" stroke-width="1.5"/>
+<polygon points="588,265 588,273 594,269" fill="#52514e"/>
+<line x1="266" y1="333" x2="292" y2="333" stroke="#52514e" stroke-width="1.5"/>
+<polygon points="291,329 291,337 297,333" fill="#52514e"/>
+<line x1="563" y1="333" x2="589" y2="333" stroke="#52514e" stroke-width="1.5"/>
+<polygon points="588,329 588,337 594,333" fill="#52514e"/>
+<rect x="0" y="398" width="860" height="54" rx="6" fill="#eda100" stroke="#eda100" stroke-width="1.5" fill-opacity="0.05"/>
+<text x="14" y="418" fill="#eda100" font-size="11" font-weight="600" text-anchor="start">CLOSED-LOOP PRESSURE &amp; OOM FEEDBACK</text>
+<text x="14" y="437" fill="#0b0b0b" font-size="11.5" font-weight="400" text-anchor="start">High / Critical MemoryPressure triggers SmallCache::trim_memory() &amp; thread scaling; GPU OOM splits raise gpu_shadow_price().</text>
+</svg>

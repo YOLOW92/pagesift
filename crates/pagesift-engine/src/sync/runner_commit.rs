@@ -15,8 +15,9 @@ use tokio::time::Instant;
 
 use crate::graph::now_ms;
 
+use super::super::aux_state::SyncAuxState;
 use super::super::budget::TickBudgetLedger;
-use super::super::scheduler::{apply_waterfill_schedules_to_inventory, select_tick_candidates};
+use super::super::scheduler::{apply_waterfill_schedules_with_aux, select_tick_candidates};
 
 pub(super) struct TickCommitInputs<'a> {
     pub source_id: &'a str,
@@ -30,6 +31,7 @@ pub(super) struct TickCommitInputs<'a> {
     pub inventory: BTreeMap<String, ResourceRecord>,
     pub visited_keys: &'a BTreeSet<String>,
     pub experience: &'a FamilyExperienceTable,
+    pub aux_state: &'a SyncAuxState,
     pub ledger: &'a TickBudgetLedger,
     pub stats: SyncTickStats,
     pub budget_exhausted: bool,
@@ -126,6 +128,7 @@ pub(super) fn finalize_and_commit_sync_tick(
     let mut inventory = inputs.inventory;
     let visited_keys = inputs.visited_keys;
     let experience = inputs.experience;
+    let aux_state = inputs.aux_state;
     let ledger = inputs.ledger;
     let mut stats = inputs.stats;
     let mut budget_exhausted = inputs.budget_exhausted;
@@ -140,10 +143,11 @@ pub(super) fn finalize_and_commit_sync_tick(
 
     let completed_at_ms = now_ms().max(started_at_ms + 1);
     // 将全局拉格朗日注水最优间隔真实写入本次已执行活跃资源的 next_due_at_ms（紧预算下生效）
-    apply_waterfill_schedules_to_inventory(
+    apply_waterfill_schedules_with_aux(
         spec,
         &mut inventory,
         experience,
+        Some(aux_state),
         completed_at_ms,
         visited_keys,
     );
@@ -241,7 +245,7 @@ pub(super) fn finalize_and_commit_sync_tick(
     coverage_reasons.extend(early_stopped_reasons);
 
     let mut inv_final: Vec<ResourceRecord> = inventory.into_values().collect();
-    let exp_bytes = experience.encode_json();
+    let exp_bytes = aux_state.inject_into_exp_bytes(&experience.encode_json());
 
     let mut delta = SyncDelta {
         source_id: source_id.to_string(),

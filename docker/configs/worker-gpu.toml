@@ -1,0 +1,28 @@
+# PageSift GPU OCR 工作节点（Worker GPU）配置模板
+# 适用于 Colab T4/L4 或远程带显卡节点（本机开发/CI 环境严禁开启 GPU）。
+
+[cache]
+enabled = true
+max_mb = 2048
+
+[browser]
+max_browsers = 0
+
+[gpu]
+mode = "auto"
+
+[ocr]
+enabled = true
+quality = "accurate"
+
+[cluster]
+role = "worker"
+id = "worker-gpu"
+token = { env = "PAGESIFT_CLUSTER_TOKEN" }
+gateways = ["gateway:7700"]
+h2c = true
+# 跨公网（如 Colab）接入请配置网关公网 IPv4 与 TLS：
+# gateways = ["166.1.2.103:7700"]
+# [cluster.tls]
+# ca = "/etc/pagesift/certs/ca.pem"
+# server_name = "166.1.2.103"

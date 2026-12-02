@@ -36,6 +36,8 @@ pub struct ContextIndex {
     pub units: BTreeMap<String, KnowledgeUnit>,
     pub unit_lex: BTreeMap<String, LexicalFeatures>,
     pub deps: BTreeMap<String, Vec<AssetDependency>>,
+    #[serde(default)]
+    pub derived_asset_deps: BTreeMap<String, Vec<AssetDependency>>,
     pub inverted_terms: BTreeMap<String, BTreeMap<String, u32>>,
     pub inverted_symbols: BTreeMap<String, BTreeSet<String>>,
     pub subject_index: BTreeMap<String, BTreeSet<String>>,

@@ -5,7 +5,9 @@ use std::sync::Arc;
 
 use pagesift_api::{ApiError, ErrorCode};
 use pagesift_extract::context::{ContextIndex, UnitBuildInput, extract_units_from_document};
-use pagesift_graph::context::{AssetSpecStamp, IndexVisibility, KnowledgeUnit, UnitMatchMode};
+use pagesift_graph::context::{
+    AssetKind, AssetSpecStamp, IndexVisibility, KnowledgeUnit, UnitMatchMode,
+};
 use pagesift_graph::{
     ClaimRecord, ConflictRecord, DocNode, FactCluster, SourceKind, TemporalSemantics, host_of,
     sha256_hex,
@@ -316,7 +318,12 @@ pub async fn load_corpus(
                     && c_inst == m.instance_id
                     && c_dseq == m.latest_delta_seq
                     && c_tick == m.indexed_tick_seq
-                    && c_spec == m.spec_stamp
+                    && c_spec
+                        .check_compatible(&m.spec_stamp, AssetKind::LexicalIndex)
+                        .is_ok()
+                    && c_spec
+                        .check_compatible(&m.spec_stamp, AssetKind::StructureIndex)
+                        .is_ok()
                 {
                     (Some(arc_idx), Vec::new())
                 } else {

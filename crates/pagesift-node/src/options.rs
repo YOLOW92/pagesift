@@ -1,11 +1,13 @@
 //! JS 选项，转换成 pagesift 的 [`api::types::ScrapeOptions`] 和 [`pagesift_content::Options`]。
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use napi_derive::napi;
-use pagesift::api::ApiError;
 use pagesift::api::types::{self as api, Format, PdfParser};
+use pagesift::api::{ApiError, ErrorCode};
+use pagesift_cdp::{BrowserSource, Cidr, EngineKind};
 
 use crate::error::Fallible;
 
@@ -28,6 +30,13 @@ pub struct ScraperConfig {
     pub per_host_concurrency: Option<u32>,
     /// 浏览器渲染时最多启动的浏览器进程数。
     pub max_browsers: Option<u32>,
+    /// 浏览器可执行文件路径（Chrome、Chromium、Edge、Lightpanda 或 moli）；与 `browserRemote` 互斥。
+    pub browser_executable: Option<String>,
+    /// 连接已经在运行的远程浏览器 CDP 端点（`ws://…` 或 `http://host:port`）；与 `browserExecutable` 互斥。
+    pub browser_remote: Option<String>,
+    /// 浏览器内核种类：`chrome`、`chromium`、`edge`、`lightpanda` 或 `moli`（不区分大小写；不写时按可执行文件名推断）。
+    #[napi(ts_type = "'chrome' | 'chromium' | 'edge' | 'lightpanda' | 'moli'")]
+    pub browser_engine: Option<String>,
     /// 存储目录。给了才有页面缓存和选择器记忆（`extractSchema` 的自动重定位要它）；
     /// 一个目录同时只能被一个进程打开。
     pub store_path: Option<String>,
@@ -46,7 +55,13 @@ pub struct ScraperConfig {
 
 impl ScraperConfig {
     pub fn into_core(self) -> Fallible<pagesift::ScraperConfig> {
+        let (core, _) = self.into_core_with_preflight()?;
+        Ok(core)
+    }
+
+    pub fn into_core_with_preflight(self) -> Fallible<(pagesift::ScraperConfig, Option<ApiError>)> {
         let mut c = pagesift::ScraperConfig::default();
+        let mut cdp_cidrs = Vec::new();
         if let Some(dir) = &self.store_path {
             let store = pagesift::store::Store::open_dir(std::path::Path::new(dir))
                 .map_err(|e| ApiError::invalid(format!("opening the store in {dir}: {e}")))?;
@@ -63,6 +78,9 @@ impl ScraperConfig {
         }
         if let Some(cidrs) = self.allow_cidrs {
             for cidr in cidrs {
+                if let Some(parsed) = parse_cdp_cidr(&cidr) {
+                    cdp_cidrs.push(parsed);
+                }
                 if let Ok(parsed) = cidr.parse() {
                     c.fetcher.ssrf.allow_cidrs.push(parsed);
                 }
@@ -77,6 +95,62 @@ impl ScraperConfig {
         if let Some(n) = self.max_browsers {
             c.browser.max_browsers = n.max(1) as usize;
         }
+        let mut browser_preflight_err = None;
+        c.browser.source = match (self.browser_executable, self.browser_remote) {
+            (Some(_), Some(_)) => {
+                return Err(ApiError::invalid(
+                    "pass either browserExecutable or browserRemote, not both",
+                ));
+            }
+            (Some(path), None) => {
+                if path.trim().is_empty() {
+                    return Err(ApiError::invalid("browserExecutable must not be empty"));
+                }
+                if pagesift_cdp::check_executable(std::path::Path::new(&path)).is_err() {
+                    browser_preflight_err = Some(ApiError::invalid(format!(
+                        "invalid browserExecutable {path:?}: executable does not exist or is not executable"
+                    )));
+                }
+                BrowserSource::Executable(PathBuf::from(path))
+            }
+            (None, Some(remote)) => {
+                let trimmed = remote.trim();
+                if trimmed.is_empty() {
+                    return Err(ApiError::invalid("browserRemote must not be empty"));
+                }
+                let parsed = url::Url::parse(trimmed).map_err(|e| {
+                    ApiError::invalid(format!("invalid browserRemote URL {trimmed:?}: {e}"))
+                })?;
+                if !matches!(parsed.scheme(), "ws" | "http") || parsed.host_str().is_none() {
+                    return Err(ApiError::invalid(format!(
+                        "browserRemote must be a ws:// or http:// URL with host, got {trimmed:?}"
+                    )));
+                }
+                if let Err(err) = pagesift_cdp::check_remote_url_static(
+                    trimmed,
+                    c.fetcher.ssrf.allow_private_network,
+                    &cdp_cidrs,
+                ) {
+                    browser_preflight_err = Some(match err {
+                        pagesift_cdp::Error::Blocked { reason, .. } => ApiError::new(
+                            ErrorCode::SsrfBlocked,
+                            format!("browserRemote blocked by SSRF policy: {reason}"),
+                        ),
+                        other => ApiError::invalid(other.to_string()),
+                    });
+                }
+                BrowserSource::Remote(parsed.into())
+            }
+            (None, None) => BrowserSource::Auto,
+        };
+        if let Some(engine) = self.browser_engine {
+            let kind = EngineKind::parse(&engine).ok_or_else(|| {
+                ApiError::invalid(format!(
+                    "browserEngine must be chrome, chromium, edge, lightpanda or moli, got {engine:?}"
+                ))
+            })?;
+            c.browser.engine = Some(kind);
+        }
         c.ocr = pagesift::config::OcrOptions {
             enabled: self.ocr.unwrap_or(false),
             quality: self.ocr_quality,
@@ -88,8 +162,20 @@ impl ScraperConfig {
         .map_err(|e| ApiError::invalid(format!("{e:#}")))?;
         // 用库的人就是管理员（和命令行一样）：crawl、map 的 ignoreRobotsTxt 由调用方自己决定
         c.policy.allow_crawl_ignore_robots = true;
-        Ok(c)
+        Ok((c, browser_preflight_err))
     }
+}
+
+fn parse_cdp_cidr(raw: &str) -> Option<Cidr> {
+    if let Some(c) = Cidr::parse(raw) {
+        return Some(c);
+    }
+    let ip: std::net::IpAddr = raw.trim().parse().ok()?;
+    let normalized = match ip {
+        std::net::IpAddr::V4(v4) => format!("{v4}/32"),
+        std::net::IpAddr::V6(v6) => format!("{v6}/128"),
+    };
+    Cidr::parse(&normalized)
 }
 
 const FORMATS: &[&str] = &["markdown", "html", "rawHtml", "links", "images", "graph"];
@@ -299,6 +385,7 @@ fn validate(o: &api::ScrapeOptions) -> Fallible<()> {
             return Err(ApiError::invalid("waitFor must not exceed half of timeout"));
         }
     }
+    // [策略] waitFor 上限 60 秒
     if o.wait_for > 60_000 {
         return Err(ApiError::invalid("waitFor must not exceed 60000 ms"));
     }

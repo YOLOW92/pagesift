@@ -1,0 +1,31 @@
+{
+  "company_a": {
+    "entity": "CompanyA_JP",
+    "fiscalYearEndMonth": 3,
+    "currency": "USD",
+    "unit": "M",
+    "periods": [
+      {"fiscalLabel": "FY2025Q1", "start": "2024-04-01", "end": "2024-06-30", "calendarQuarter": "2024Q2", "revenue": 210.0},
+      {"fiscalLabel": "FY2025Q2", "start": "2024-07-01", "end": "2024-09-30", "calendarQuarter": "2024Q3", "revenue": 220.0},
+      {"fiscalLabel": "FY2025Q3", "start": "2024-10-01", "end": "2024-12-31", "calendarQuarter": "2024Q4", "revenue": 250.0},
+      {"fiscalLabel": "FY2025Q4", "start": "2025-01-01", "end": "2025-03-31", "calendarQuarter": "2025Q1", "revenue": 240.0}
+    ]
+  },
+  "company_b": {
+    "entity": "CompanyB_US",
+    "fiscalYearEndMonth": 12,
+    "currency": "USD",
+    "unit": "M",
+    "periods": [
+      {"fiscalLabel": "CY2024Q1", "start": "2024-01-01", "end": "2024-03-31", "calendarQuarter": "2024Q1", "revenue": 180.0},
+      {"fiscalLabel": "CY2024Q2", "start": "2024-04-01", "end": "2024-06-30", "calendarQuarter": "2024Q2", "revenue": 190.0},
+      {"fiscalLabel": "CY2024Q3", "start": "2024-07-01", "end": "2024-09-30", "calendarQuarter": "2024Q3", "revenue": 200.0},
+      {"fiscalLabel": "CY2024Q4", "start": "2024-10-01", "end": "2024-12-31", "calendarQuarter": "2024Q4", "revenue": 230.0}
+    ]
+  },
+  "comparable_calendar_quarters": {
+    "2024Q2": {"company_a": 210.0, "company_b": 190.0, "combined": 400.0, "spread": 20.0},
+    "2024Q3": {"company_a": 220.0, "company_b": 200.0, "combined": 420.0, "spread": 20.0},
+    "2024Q4": {"company_a": 250.0, "company_b": 230.0, "combined": 480.0, "spread": 20.0}
+  }
+}

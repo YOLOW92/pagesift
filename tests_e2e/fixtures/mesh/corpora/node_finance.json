@@ -1,0 +1,67 @@
+{
+  "nodeId": "node-fin",
+  "domains": [
+    "finance",
+    "macro",
+    "sec-filings"
+  ],
+  "freshnessMs": 1767225600000,
+  "accessPolicy": "tenant-scoped",
+  "capabilities": {
+    "supportsMatch": true,
+    "supportsBundle": true,
+    "supportsEvents": true,
+    "costTier": "low"
+  },
+  "documents": [
+    {
+      "docId": "doc-fin-aapl-q3",
+      "url": "https://www.sec.gov/edgar/0000320193-26-0001",
+      "originRoot": "https://www.sec.gov/edgar/0000320193-26-0001",
+      "title": "Apple Inc. (AAPL) Form 10-Q Q3 FY2026",
+      "fetchedAt": "2026-01-01T00:00:00Z",
+      "units": [
+        {
+          "unitId": "u-fin-aapl-q3-rev",
+          "entityName": "Apple Inc.",
+          "ticker": "AAPL",
+          "text": "Apple Inc. (AAPL) reported Q3 revenue of $94.9 billion, up 6.1% YoY.",
+          "claim": {
+            "subject": "AAPL",
+            "metric": "Q3 revenue",
+            "value": 94.9,
+            "unit": "billion_USD"
+          },
+          "span": [
+            0,
+            72
+          ]
+        }
+      ]
+    },
+    {
+      "docId": "doc-fin-policy-rate",
+      "url": "https://www.federalreserve.gov/releases/2026-01",
+      "originRoot": "https://www.federalreserve.gov/releases/2026-01",
+      "title": "Policy Interest Rate Release 2026-01",
+      "fetchedAt": "2026-01-01T00:00:00Z",
+      "units": [
+        {
+          "unitId": "u-fin-policy-rate",
+          "entityName": "US Federal Reserve",
+          "text": "The policy interest rate target range was maintained at 4.5%.",
+          "claim": {
+            "subject": "policy_interest_rate",
+            "metric": "rate",
+            "value": "4.5%",
+            "unit": "percent"
+          },
+          "span": [
+            0,
+            61
+          ]
+        }
+      ]
+    }
+  ]
+}

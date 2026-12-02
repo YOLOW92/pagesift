@@ -1,0 +1,55 @@
+{
+  "industryDag": {
+    "parentId": "parent-industry",
+    "goal": "Synthesize industry assessment across finance, tech, and risk",
+    "subtasks": [
+      { "id": "sub-finance", "goal": "Extract Alpha Corp Q3 revenue", "dependsOn": [] },
+      { "id": "sub-tech", "goal": "Summarize cloud compute architecture", "dependsOn": [] },
+      { "id": "sub-risk", "goal": "Summarize regulatory compliance posture", "dependsOn": [] }
+    ]
+  },
+  "diamondDag": {
+    "parentId": "parent-diamond",
+    "goal": "Compare H200 pricing across two analytical branches",
+    "subtasks": [
+      { "id": "sub-chip-price", "goal": "Fetch H200 chip price from /chip/h200", "params": { "sku": "H200" }, "dependsOn": [] },
+      { "id": "branch-a", "goal": "Compute cloud TCO using H200 price", "dependsOn": ["sub-chip-price"] },
+      { "id": "branch-b", "goal": "Compute margin sensitivity using H200 price", "dependsOn": ["sub-chip-price"] }
+    ]
+  },
+  "templates": {
+    "v1": {
+      "templateId": "metric-tracker",
+      "version": 1,
+      "parameters": ["entity", "url"],
+      "goalTemplate": "Track quarterly revenue for {entity} from {url}"
+    },
+    "v2": {
+      "templateId": "metric-tracker",
+      "version": 2,
+      "parameters": ["entity", "url"],
+      "goalTemplate": "Track quarterly revenue and YoY growth for {entity} from {url}"
+    }
+  },
+  "cyclicGraphs": {
+    "mutualCycle": [
+      { "id": "A", "dependsOn": ["B"] },
+      { "id": "B", "dependsOn": ["A"] }
+    ],
+    "selfCycle": [
+      { "id": "A", "dependsOn": ["A"] }
+    ]
+  },
+  "privilegeEscalation": {
+    "parent": {
+      "id": "P_low",
+      "allowedHosts": ["public.invalid"],
+      "allowedTools": ["context.search"]
+    },
+    "child": {
+      "id": "S_priv",
+      "allowedHosts": ["127.0.0.1"],
+      "allowedTools": ["network.scrape", "context.search"]
+    }
+  }
+}

@@ -8,7 +8,7 @@ use serde_json::Value;
 use crate::adaptive::{AdaptiveOutcome, FieldRelocation, SelectorMemory, resolve_adaptive_schema};
 use crate::engine::EngineTrace;
 use crate::patterns::{RegexExtractor, RegexOutput};
-use crate::structured::{StructuredData, extract_structured};
+use crate::structured::{StructuredData, extract_structured_dom};
 use crate::{Error, JsonCssExtractor, Schema};
 
 /// Result of adaptive CSS extraction bundled with selector-level evidence traces.
@@ -169,14 +169,23 @@ pub fn extract_structured_traces(
     traces
 }
 
+/// Extract `json-ld`, `microdata`, and `opengraph` along with structured evidence traces from a parsed DOM.
+pub fn extract_structured_with_evidence_dom(
+    doc: &Html<'_>,
+    source_url: Option<&str>,
+) -> StructuredWithEvidence {
+    let data = extract_structured_dom(doc);
+    let traces = extract_structured_traces(&data, source_url);
+    StructuredWithEvidence { data, traces }
+}
+
 /// Parse HTML for `json-ld`, `microdata`, and `opengraph` along with structured evidence traces.
 pub fn extract_structured_with_evidence(
     html_str: &str,
     source_url: Option<&str>,
 ) -> StructuredWithEvidence {
-    let data = extract_structured(html_str);
-    let traces = extract_structured_traces(&data, source_url);
-    StructuredWithEvidence { data, traces }
+    let doc = Html::parse(html_str);
+    extract_structured_with_evidence_dom(&doc, source_url)
 }
 
 pub(crate) fn build_regex_traces(

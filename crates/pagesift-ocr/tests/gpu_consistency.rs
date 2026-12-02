@@ -183,6 +183,15 @@ impl Exec for Check<'_, '_> {
         self.exact("add_assign", &g, &a.data);
     }
 
+    fn add_const(&self, x: &mut Tensor, c: &[f32]) {
+        let e = self.exec();
+        let mut dx = e.upload(x);
+        e.add_const(&mut dx, c);
+        let g = e.download(&dx).expect("GPU 算常量加失败");
+        Cpu.add_const(x, c);
+        self.exact("add_const", &g, &x.data);
+    }
+
     fn pad_right_bottom(&self, x: &Tensor, right: usize, bottom: usize) -> Tensor {
         let cpu = ops::pad_right_bottom(x, right, bottom);
         let g = self.gpu1(x, |e, d| e.pad_right_bottom(d, right, bottom));
@@ -262,10 +271,26 @@ impl Exec for Check<'_, '_> {
         cpu
     }
 
+    fn resize_bilinear(&self, x: &Tensor, oh: usize, ow: usize) -> Tensor {
+        let cpu = Cpu.resize_bilinear(x, oh, ow);
+        let g = self.gpu1(x, |e, d| e.resize_bilinear(d, oh, ow));
+        self.record("resize_bilinear", 4, &g, &cpu.data, |i| {
+            8.0 * EPS * cpu.data[i].abs() as f64 + FLOOR
+        });
+        cpu
+    }
+
     fn chw_to_seq(&self, x: &Tensor) -> Tensor {
         let cpu = ops::chw_to_seq(x);
         let g = self.gpu1(x, |e, d| e.chw_to_seq(d));
         self.exact("chw_to_seq", &g, &cpu.data);
+        cpu
+    }
+
+    fn seq_to_chw(&self, x: &Tensor, h: usize, w: usize) -> Tensor {
+        let cpu = Cpu.seq_to_chw(x, h, w);
+        let g = self.gpu1(x, |e, d| e.seq_to_chw(d, h, w));
+        self.exact("seq_to_chw", &g, &cpu.data);
         cpu
     }
 
@@ -275,15 +300,17 @@ impl Exec for Check<'_, '_> {
         // 每个输出元素累加 K 项，有偏置再加 1 项
         let (_, k) = x.tc();
         let n = k + l.bias.is_some() as usize;
-        let mut sum = ops::matmul(&abs(x), &abs(&l.weight_t));
-        if let Some(b) = &l.bias {
-            for row in sum.data.chunks_mut(b.len()) {
-                for (v, b) in row.iter_mut().zip(b) {
-                    *v += b.abs();
-                }
-            }
-        }
-        let name = format!("linear {:?}", l.weight_t.shape);
+        let wt_abs = pagesift_infer::RawTensor::from_f32(
+            l.weight.shape.clone(),
+            l.weight
+                .data
+                .to_f32_vec()
+                .into_iter()
+                .map(f32::abs)
+                .collect(),
+        );
+        let sum = ops::linear_nt(&abs(x), &wt_abs, abs_vec(&l.bias).as_deref());
+        let name = format!("linear {:?}", l.weight.shape);
         self.record(&name, n, &g, &cpu.data, |i| {
             n as f64 * (EPS * sum.data[i] as f64 + FLOOR)
         });
@@ -376,6 +403,74 @@ impl Exec for Check<'_, '_> {
         }
         self.record(&format!("attention t{t} c{c}"), 2 * t, &g, &cpu.data, |i| {
             bound[i]
+        });
+        cpu
+    }
+
+    fn attention_qkv(&self, q: &Tensor, k: &Tensor, v: &Tensor, heads: usize) -> Tensor {
+        let cpu = Cpu.attention_qkv(q, k, v, heads);
+        let e = self.exec();
+        let (dq, dk, dv) = (e.upload(q), e.upload(k), e.upload(v));
+        let g = e
+            .download(&e.attention_qkv(&dq, &dk, &dv, heads))
+            .expect("GPU 算 attention_qkv 失败");
+        let (t, c) = q.tc();
+        let n = 2 * t + c / heads;
+        self.record("attention_qkv", n, &g, &cpu.data, |i| {
+            (n as f64 + 8.0) * EPS * cpu.data[i].abs() as f64 + FLOOR
+        });
+        cpu
+    }
+
+    fn sam_window_partition(
+        &self,
+        x: &Tensor,
+        h: usize,
+        w: usize,
+        win: usize,
+    ) -> (Tensor, usize, usize) {
+        let (cpu, ph, pw) = Cpu.sam_window_partition(x, h, w, win);
+        let e = self.exec();
+        let dx = e.upload(x);
+        let (dy, gph, gpw) = e.sam_window_partition(&dx, h, w, win);
+        assert_eq!((gph, gpw), (ph, pw));
+        let g = e.download(&dy).expect("GPU 算 sam_window_partition 失败");
+        self.exact("sam_window_partition", &g, &cpu.data);
+        (cpu, ph, pw)
+    }
+
+    fn sam_window_unpartition(
+        &self,
+        x: &Tensor,
+        ph: usize,
+        pw: usize,
+        h: usize,
+        w: usize,
+        win: usize,
+    ) -> Tensor {
+        let cpu = Cpu.sam_window_unpartition(x, ph, pw, h, w, win);
+        let g = self.gpu1(x, |e, d| e.sam_window_unpartition(d, ph, pw, h, w, win));
+        self.exact("sam_window_unpartition", &g, &cpu.data);
+        cpu
+    }
+
+    fn sam_attention(
+        &self,
+        qkv: &Tensor,
+        heads: usize,
+        side_h: usize,
+        side_w: usize,
+        rel_h: &[f32],
+        rel_w: &[f32],
+    ) -> Tensor {
+        let cpu = Cpu.sam_attention(qkv, heads, side_h, side_w, rel_h, rel_w);
+        let g = self.gpu1(qkv, |e, d| {
+            e.sam_attention(d, heads, side_h, side_w, rel_h, rel_w)
+        });
+        let t = side_h * side_w;
+        let n = 2 * t + qkv.tc().1 / (3 * heads);
+        self.record("sam_attention", n, &g, &cpu.data, |i| {
+            (n as f64 + 8.0) * EPS * cpu.data[i].abs() as f64 + FLOOR
         });
         cpu
     }

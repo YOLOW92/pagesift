@@ -1,0 +1,33 @@
+{
+  "trapName": "unit_mismatch_usd_cny",
+  "forbiddenRelations": [
+    "equivalent",
+    "merged"
+  ],
+  "expectedFlags": [
+    "unitMismatch",
+    "currencyConflict",
+    "distinct",
+    "conflict"
+  ],
+  "left": {
+    "nodeId": "node-fin",
+    "unitId": "u-capex-usd",
+    "subject": "FabExpansionCapEx",
+    "value": 1200,
+    "unit": "thousand_USD",
+    "currency": "USD",
+    "scale": 1000,
+    "text": "Quarterly FabExpansionCapEx totaled 1200 thousand USD."
+  },
+  "right": {
+    "nodeId": "node-tech",
+    "unitId": "u-capex-cny",
+    "subject": "FabExpansionCapEx",
+    "value": 8.5,
+    "unit": "million_CNY",
+    "currency": "CNY",
+    "scale": 1000000,
+    "text": "Quarterly FabExpansionCapEx totaled 8.5 million CNY."
+  }
+}

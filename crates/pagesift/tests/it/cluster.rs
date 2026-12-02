@@ -146,6 +146,11 @@ fn worker_with(id: &str, gateways: &[&str], make: fn() -> Arc<Scraper>) -> tokio
             tls: None,
         },
         task_prior: Duration::from_secs(30),
+        data_dir: None,
+        gpu_enabled: false,
+        gpu_index: 0,
+        has_explicit_browser: false,
+        browser_disabled: false,
     };
     rt.spawn(
         async move { pagesift::cluster::worker::run(make(), opts, std::future::pending()).await },

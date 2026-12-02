@@ -1,25 +1,19 @@
 //! Cross-version [`KnowledgeUnit`] identity reconciliation, counterexample guards,
 //! split/merge detection via bounded UOT, and explicit ambiguity preservation.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pagesift_graph::ObservationOutcome;
 use pagesift_graph::context::{
-    AmbiguousCandidate, KnowledgeUnit, UnitChangeKind, UnitKind, UnitLineage, UnitLineageKind,
-    UnitMatchMode, UnitStatus, UnitTransition,
+    KnowledgeUnit, UnitChangeKind, UnitKind, UnitLineage, UnitLineageKind, UnitMatchMode,
+    UnitStatus, UnitTransition,
 };
 
 use crate::context::tokenize_unified::{LexicalFeatures, analyze_text};
-use crate::context::unit_cost::{
-    MAX_ACCEPTABLE_COST, build_pruned_edges, has_entity_conflict, is_true_content_merge,
-    is_true_content_split,
+use crate::context::unit_cost::{build_pruned_edges, has_entity_conflict};
+use crate::context::unit_uot_plan::{
+    AMBIGUITY_RUNNER_UP_RATIO, inherit_rewritten, mark_ambiguous_unit, run_chunked_bounded_uot,
 };
-use crate::context::uot::{MAX_UOT_NODES, SparseCostEdge, solve_bounded_uot};
-
-// [策略] 次优竞争候选传输质量达到最优项的 75% 以上且非拆合互补时，拒绝强猜，标记 Ambiguous
-const AMBIGUITY_RUNNER_UP_RATIO: f64 = 0.75;
-// [策略] 拆分/合并判定中每个子分支至少承载源/目标权重 25% 以上的传输质量且至少存在 2 个分支
-const SPLIT_MERGE_SHARE_MIN: f64 = 0.25;
 
 #[derive(Clone, Copy)]
 enum UniqueSlot {
@@ -431,418 +425,92 @@ fn run_greedy_dice(
     sorted.sort_by(|a, b| a.cost.total_cmp(&b.cost));
 
     let mut per_new_costs: Vec<Vec<(usize, f64)>> = vec![Vec::new(); rem_new.len()];
+    let mut per_old_costs: Vec<Vec<(usize, f64)>> = vec![Vec::new(); rem_old.len()];
     for e in &sorted {
         per_new_costs[e.new_idx].push((e.old_idx, e.cost));
+        per_old_costs[e.old_idx].push((e.new_idx, e.cost));
     }
 
-    for e in sorted {
-        let oi = rem_old[e.old_idx];
-        let nj = rem_new[e.new_idx];
-        if old_matched[oi] || new_matched[nj] {
+    // Symmetric ambiguity pre-check Pass BEFORE greedy mutation
+    let mut ambiguous_new: BTreeMap<usize, Vec<(usize, f64)>> = BTreeMap::new();
+    let mut old_ambiguous_involved = vec![false; rem_old.len()];
+
+    // Many-to-1: 1 new unit with >= 2 competing old units
+    for (new_idx, cands) in per_new_costs.iter().enumerate() {
+        if cands.len() < 2 {
             continue;
         }
-        let sim_best = (1.0 - e.cost).max(0.0);
-        let runner_up_sim = per_new_costs[e.new_idx]
-            .iter()
-            .filter(|&&(other_oi, _)| other_oi != e.old_idx)
-            .map(|&(_, c)| (1.0 - c).max(0.0))
-            .fold(0.0f64, f64::max);
+        let sim_best = (1.0 - cands[0].1).max(0.0);
+        let runner_up = (1.0 - cands[1].1).max(0.0);
+        if sim_best > 0.0 && runner_up / sim_best > AMBIGUITY_RUNNER_UP_RATIO {
+            ambiguous_new
+                .entry(new_idx)
+                .or_default()
+                .extend(cands.iter().copied());
+        }
+    }
 
-        if sim_best > 0.0 && runner_up_sim / sim_best > AMBIGUITY_RUNNER_UP_RATIO {
-            new_matched[nj] = true;
-            mark_ambiguous_unit(
-                prev_live,
-                &mut fresh[nj],
-                rem_old,
-                &per_new_costs[e.new_idx],
-                transitions,
-            );
+    // 1-to-many: 1 old unit with >= 2 competing new units
+    for (old_idx, cands) in per_old_costs.iter().enumerate() {
+        if cands.len() < 2 {
             continue;
         }
-
-        old_matched[oi] = true;
-        new_matched[nj] = true;
-        inherit_rewritten(&prev_live[oi], &mut fresh[nj], sim_best as f32, transitions);
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn run_chunked_bounded_uot(
-    prev_live: &[KnowledgeUnit],
-    fresh: &mut [KnowledgeUnit],
-    rem_old: &[usize],
-    rem_new: &[usize],
-    old_feats: &[LexicalFeatures],
-    new_feats: &[LexicalFeatures],
-    now_ms: u64,
-    old_matched: &mut [bool],
-    new_matched: &mut [bool],
-    retired_units: &mut Vec<KnowledgeUnit>,
-    transitions: &mut Vec<UnitTransition>,
-) {
-    // Proportional co-windowing guarantees both sides stay `<= MAX_UOT_NODES` while covering 100%
-    // of `rem_old` and `rem_new` even when their lengths differ asymmetrically (e.g. 70 old vs 60 new)!
-    let windows = rem_old
-        .len()
-        .div_ceil(MAX_UOT_NODES)
-        .max(rem_new.len().div_ceil(MAX_UOT_NODES))
-        .max(1);
-
-    for w in 0..windows {
-        let o_start = (w * rem_old.len()) / windows;
-        let o_end = ((w + 1) * rem_old.len()) / windows;
-        let n_start = (w * rem_new.len()) / windows;
-        let n_end = ((w + 1) * rem_new.len()) / windows;
-        if o_start >= o_end || n_start >= n_end {
+        let sim_best = (1.0 - cands[0].1).max(0.0);
+        if sim_best <= 0.0 {
             continue;
         }
-
-        let sub_old = &rem_old[o_start..o_end];
-        let sub_new = &rem_new[n_start..n_end];
-        let sub_o_feats = &old_feats[o_start..o_end];
-        let sub_n_feats = &new_feats[n_start..n_end];
-
-        let edges =
-            build_pruned_edges(prev_live, fresh, sub_old, sub_new, sub_o_feats, sub_n_feats);
-        if edges.is_empty() {
-            continue;
-        }
-        let weights_a: Vec<f64> = sub_old
-            .iter()
-            .map(|&oi| (prev_live[oi].tokens.max(1) as f64).sqrt())
-            .collect();
-        let weights_b: Vec<f64> = sub_new
-            .iter()
-            .map(|&nj| (fresh[nj].tokens.max(1) as f64).sqrt())
-            .collect();
-
-        let links = solve_bounded_uot(&weights_a, &weights_b, &edges);
-        apply_uot_plan(
-            prev_live,
-            fresh,
-            sub_old,
-            sub_new,
-            sub_o_feats,
-            sub_n_feats,
-            &weights_a,
-            &weights_b,
-            &links,
-            &edges,
-            now_ms,
-            old_matched,
-            new_matched,
-            retired_units,
-            transitions,
-        );
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn apply_uot_plan(
-    prev_live: &[KnowledgeUnit],
-    fresh: &mut [KnowledgeUnit],
-    sub_old: &[usize],
-    sub_new: &[usize],
-    sub_o_feats: &[LexicalFeatures],
-    sub_n_feats: &[LexicalFeatures],
-    weights_a: &[f64],
-    weights_b: &[f64],
-    links: &[crate::context::uot::TransportLink],
-    edges: &[SparseCostEdge],
-    now_ms: u64,
-    old_matched: &mut [bool],
-    new_matched: &mut [bool],
-    retired_units: &mut Vec<KnowledgeUnit>,
-    transitions: &mut Vec<UnitTransition>,
-) {
-    let mut row_links: Vec<Vec<(usize, f64)>> = vec![Vec::new(); sub_old.len()];
-    let mut col_links: Vec<Vec<(usize, f64)>> = vec![Vec::new(); sub_new.len()];
-    for l in links {
-        row_links[l.old_idx].push((l.new_idx, l.mass));
-        col_links[l.new_idx].push((l.old_idx, l.mass));
-    }
-    for r in &mut row_links {
-        r.sort_by(|a, b| b.1.total_cmp(&a.1));
-    }
-    for c in &mut col_links {
-        c.sort_by(|a, b| b.1.total_cmp(&a.1));
-    }
-
-    // 1. Detect Split (1 old -> k >= 2 new units where old text actually covers the union of new children)
-    for (li, outs) in row_links.iter().enumerate() {
-        let oi = sub_old[li];
-        if old_matched[oi] {
-            continue;
-        }
-        let children: Vec<(usize, f64)> = outs
+        let competing: Vec<(usize, f64)> = cands
             .iter()
             .copied()
-            .filter(|&(lj, mass)| {
-                !new_matched[sub_new[lj]]
-                    // [推导] 1e-6 分母非零保护
-                    && mass / weights_b[lj].max(1e-6) >= SPLIT_MERGE_SHARE_MIN
-                    && col_links[lj].first().is_some_and(|&(top_i, _)| top_i == li)
+            .filter(|&(new_idx, cost)| {
+                let s = (1.0 - cost).max(0.0);
+                let new_best = per_new_costs[new_idx]
+                    .first()
+                    .map(|&(_, c)| (1.0 - c).max(0.0))
+                    .unwrap_or(0.0);
+                s > 0.0
+                    && s / sim_best > AMBIGUITY_RUNNER_UP_RATIO
+                    && new_best > 0.0
+                    && s >= new_best * AMBIGUITY_RUNNER_UP_RATIO
             })
             .collect();
-
-        if children.len() >= 2
-            && is_true_content_split(
-                &prev_live[oi],
-                &sub_o_feats[li],
-                fresh,
-                sub_new,
-                sub_n_feats,
-                &children,
-            )
-        {
-            old_matched[oi] = true;
-            let parent_id = prev_live[oi].unit_id.clone();
-            let mut child_ids = Vec::with_capacity(children.len());
-            for &(lj, mass) in &children {
-                let nj = sub_new[lj];
-                new_matched[nj] = true;
-                // [策略] 置信度裁剪至 [0.30, 0.99]
-                let conf = (mass / weights_b[lj].max(1e-6)).clamp(0.3, 0.99) as f32;
-                fresh[nj].lineage = UnitLineage {
-                    relation: UnitLineageKind::SplitFrom,
-                    parent_unit_ids: vec![parent_id.clone()],
-                    prev_revision_id: Some(prev_live[oi].revision_id.clone()),
-                    confidence: conf,
-                    ambiguous: false,
-                    candidates: Vec::new(),
-                    notes: Some("split_from_parent_unit".to_owned()),
-                };
-                child_ids.push(fresh[nj].unit_id.clone());
-                transitions.push(UnitTransition {
-                    unit_id: fresh[nj].unit_id.clone(),
-                    change_kind: UnitChangeKind::Appeared,
-                    prev_revision_id: Some(prev_live[oi].revision_id.clone()),
-                    curr_revision_id: Some(fresh[nj].revision_id.clone()),
-                    resource_key: fresh[nj].location.resource_key.clone(),
-                    doc_id: Some(fresh[nj].location.doc_id.clone()),
-                    parent_unit_ids: vec![parent_id.clone()],
-                    child_unit_ids: Vec::new(),
-                    reason: Some("split_child".to_owned()),
-                });
+        if competing.len() >= 2 {
+            old_ambiguous_involved[old_idx] = true;
+            for (new_idx, cost) in competing {
+                ambiguous_new
+                    .entry(new_idx)
+                    .or_default()
+                    .push((old_idx, cost));
             }
-            let mut retired = prev_live[oi].clone();
-            retired.status = UnitStatus::Superseded {
-                by_revision_id: child_ids.join(","),
-                at_ms: now_ms,
-            };
-            retired_units.push(retired);
-            transitions.push(UnitTransition {
-                unit_id: parent_id,
-                change_kind: UnitChangeKind::Split,
-                prev_revision_id: Some(prev_live[oi].revision_id.clone()),
-                curr_revision_id: None,
-                resource_key: prev_live[oi].location.resource_key.clone(),
-                doc_id: None,
-                parent_unit_ids: Vec::new(),
-                child_unit_ids: child_ids,
-                reason: Some("split_into_multiple_units".to_owned()),
-            });
         }
     }
 
-    // 2. Detect Merge (k >= 2 old units -> 1 new unit covering distinct old parts)
-    for (lj, ins) in col_links.iter().enumerate() {
-        let nj = sub_new[lj];
+    for (new_idx, cands) in ambiguous_new {
+        let nj = rem_new[new_idx];
         if new_matched[nj] {
             continue;
         }
-        let parents: Vec<(usize, f64)> = ins
-            .iter()
-            .copied()
-            .filter(|&(li, mass)| {
-                !old_matched[sub_old[li]]
-                    // [推导] 1e-6 分母非零保护
-                    && mass / weights_a[li].max(1e-6) >= SPLIT_MERGE_SHARE_MIN
-                    && row_links[li].first().is_some_and(|&(top_j, _)| top_j == lj)
-            })
-            .collect();
+        new_matched[nj] = true;
+        mark_ambiguous_unit(prev_live, &mut fresh[nj], rem_old, &cands, transitions);
+    }
 
-        if parents.len() >= 2
-            && is_true_content_merge(prev_live, &fresh[nj], sub_old, sub_o_feats, &parents)
+    let mut used_new: BTreeSet<usize> = BTreeSet::new();
+    for e in sorted {
+        let oi = rem_old[e.old_idx];
+        let nj = rem_new[e.new_idx];
+        if old_matched[oi]
+            || new_matched[nj]
+            || old_ambiguous_involved[e.old_idx]
+            || used_new.contains(&e.new_idx)
         {
-            new_matched[nj] = true;
-            let mut parent_ids = Vec::with_capacity(parents.len());
-            for &(li, _) in &parents {
-                let oi = sub_old[li];
-                old_matched[oi] = true;
-                parent_ids.push(prev_live[oi].unit_id.clone());
-                let mut retired = prev_live[oi].clone();
-                retired.status = UnitStatus::Superseded {
-                    by_revision_id: fresh[nj].revision_id.clone(),
-                    at_ms: now_ms,
-                };
-                retired_units.push(retired);
-            }
-            fresh[nj].lineage = UnitLineage {
-                relation: UnitLineageKind::MergedFrom,
-                parent_unit_ids: parent_ids.clone(),
-                prev_revision_id: None,
-                // [策略] 多块互补合并验证通过赋 0.90 置信度
-                confidence: 0.90,
-                ambiguous: false,
-                candidates: Vec::new(),
-                notes: Some("merged_from_multiple_units".to_owned()),
-            };
-            transitions.push(UnitTransition {
-                unit_id: fresh[nj].unit_id.clone(),
-                change_kind: UnitChangeKind::Merged,
-                prev_revision_id: None,
-                curr_revision_id: Some(fresh[nj].revision_id.clone()),
-                resource_key: fresh[nj].location.resource_key.clone(),
-                doc_id: Some(fresh[nj].location.doc_id.clone()),
-                parent_unit_ids: parent_ids,
-                child_unit_ids: Vec::new(),
-                reason: Some("merged_units".to_owned()),
-            });
-        }
-    }
-
-    // 3. Resolve remaining 1-to-1 Rewrites vs Explicit Ambiguity
-    let mut cost_lookup: BTreeMap<(usize, usize), f64> = BTreeMap::new();
-    for e in edges {
-        cost_lookup.insert((e.old_idx, e.new_idx), e.cost);
-    }
-
-    for (lj, ins) in col_links.iter().enumerate() {
-        let nj = sub_new[lj];
-        if new_matched[nj] || ins.is_empty() {
             continue;
         }
-        let avail: Vec<(usize, f64)> = ins
-            .iter()
-            .copied()
-            .filter(|&(li, _)| !old_matched[sub_old[li]])
-            .collect();
-        if avail.is_empty() {
-            continue;
-        }
-        let (best_li, best_mass) = avail[0];
-        let best_cost = *cost_lookup
-            .get(&(best_li, lj))
-            .unwrap_or(&MAX_ACCEPTABLE_COST);
-        let best_sim = (1.0 - best_cost).max(0.0);
-        let second_mass = avail.get(1).map(|x| x.1).unwrap_or(0.0);
-        let row_second_mass = row_links[best_li]
-            .iter()
-            .filter(|&&(other_lj, _)| other_lj != lj && !new_matched[sub_new[other_lj]])
-            .map(|&(_, m)| m)
-            .fold(0.0f64, f64::max);
-        let rival_raw_sim = (0..sub_new.len())
-            .filter(|&other_lj| other_lj != lj && !new_matched[sub_new[other_lj]])
-            .filter_map(|other_lj| cost_lookup.get(&(best_li, other_lj)))
-            .map(|&c| (1.0 - c).max(0.0))
-            .fold(0.0f64, f64::max);
-
-        let rival_mass = second_mass.max(row_second_mass);
-        // [策略] 竞争对偶传输质量 > 75% 或原始相似度比值 > 85% 时，拒绝单侧继承，显式保留 Ambiguous
-        let raw_sim_ambiguous = best_sim > 0.0 && rival_raw_sim / best_sim > 0.85;
-        if (best_mass > 0.0 && rival_mass / best_mass > AMBIGUITY_RUNNER_UP_RATIO)
-            || raw_sim_ambiguous
-        {
-            new_matched[nj] = true;
-            let raw_cands: Vec<(usize, f64)> = avail
-                .iter()
-                .map(|&(li, _)| {
-                    (
-                        li,
-                        *cost_lookup.get(&(li, lj)).unwrap_or(&MAX_ACCEPTABLE_COST),
-                    )
-                })
-                .collect();
-            mark_ambiguous_unit(prev_live, &mut fresh[nj], sub_old, &raw_cands, transitions);
-            continue;
-        }
-
-        let oi = sub_old[best_li];
-        let cost = *cost_lookup.get(&(best_li, lj)).unwrap_or(&1.0);
-        if cost <= MAX_ACCEPTABLE_COST {
-            old_matched[oi] = true;
-            new_matched[nj] = true;
-            // [策略] 代价转置信度限制在 [0.30, 0.99]
-            let conf = (1.0 - cost).clamp(0.30, 0.99) as f32;
-            inherit_rewritten(&prev_live[oi], &mut fresh[nj], conf, transitions);
-        }
+        let sim_best = (1.0 - e.cost).max(0.0);
+        old_matched[oi] = true;
+        new_matched[nj] = true;
+        used_new.insert(e.new_idx);
+        inherit_rewritten(&prev_live[oi], &mut fresh[nj], sim_best as f32, transitions);
     }
-}
-
-fn inherit_rewritten(
-    old_u: &KnowledgeUnit,
-    new_u: &mut KnowledgeUnit,
-    confidence: f32,
-    transitions: &mut Vec<UnitTransition>,
-) {
-    new_u.unit_id = old_u.unit_id.clone();
-    new_u.revision_id = KnowledgeUnit::compute_revision_id(
-        &new_u.unit_id,
-        &new_u.content_hash,
-        &new_u.claim_ids,
-        new_u.temporal.as_ref(),
-    );
-    new_u.lineage = UnitLineage {
-        relation: UnitLineageKind::Rewritten,
-        parent_unit_ids: vec![old_u.unit_id.clone()],
-        prev_revision_id: Some(old_u.revision_id.clone()),
-        confidence,
-        ambiguous: false,
-        candidates: Vec::new(),
-        notes: None,
-    };
-    transitions.push(UnitTransition {
-        unit_id: new_u.unit_id.clone(),
-        change_kind: UnitChangeKind::ContentModified,
-        prev_revision_id: Some(old_u.revision_id.clone()),
-        curr_revision_id: Some(new_u.revision_id.clone()),
-        resource_key: new_u.location.resource_key.clone(),
-        doc_id: Some(new_u.location.doc_id.clone()),
-        parent_unit_ids: vec![old_u.unit_id.clone()],
-        child_unit_ids: Vec::new(),
-        reason: None,
-    });
-}
-
-fn mark_ambiguous_unit(
-    prev_live: &[KnowledgeUnit],
-    new_u: &mut KnowledgeUnit,
-    sub_old: &[usize],
-    raw_cands: &[(usize, f64)],
-    transitions: &mut Vec<UnitTransition>,
-) {
-    let cands: Vec<AmbiguousCandidate> = raw_cands
-        .iter()
-        // [策略] 最多展示前 4 个竞争候选防止元数据膨胀
-        .take(4)
-        .map(|&(li, cost)| AmbiguousCandidate {
-            unit_id: prev_live[sub_old[li]].unit_id.clone(),
-            score: (1.0 - cost).clamp(0.0, 1.0) as f32,
-            reason: "competing_similarity_candidates".to_owned(),
-        })
-        .collect();
-    let best_score = cands.first().map(|c| c.score).unwrap_or(0.5);
-    new_u.lineage = UnitLineage {
-        relation: UnitLineageKind::Ambiguous,
-        parent_unit_ids: Vec::new(),
-        prev_revision_id: None,
-        confidence: best_score,
-        ambiguous: true,
-        candidates: cands,
-        notes: Some("ambiguous_identity_not_inherited".to_owned()),
-    };
-    transitions.push(UnitTransition {
-        unit_id: new_u.unit_id.clone(),
-        change_kind: UnitChangeKind::AmbiguousLineage,
-        prev_revision_id: None,
-        curr_revision_id: Some(new_u.revision_id.clone()),
-        resource_key: new_u.location.resource_key.clone(),
-        doc_id: Some(new_u.location.doc_id.clone()),
-        parent_unit_ids: Vec::new(),
-        child_unit_ids: Vec::new(),
-        reason: Some("competing_candidates_preserved".to_owned()),
-    });
 }
 
 fn outcome_reason(outcome: &ObservationOutcome) -> String {

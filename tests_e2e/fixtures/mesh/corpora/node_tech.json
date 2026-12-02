@@ -1,0 +1,91 @@
+{
+  "nodeId": "node-tech",
+  "domains": [
+    "technology",
+    "semiconductors",
+    "ai-hardware"
+  ],
+  "freshnessMs": 1767225600000,
+  "accessPolicy": "tenant-scoped",
+  "capabilities": {
+    "supportsMatch": true,
+    "supportsBundle": true,
+    "supportsEvents": true,
+    "costTier": "medium"
+  },
+  "documents": [
+    {
+      "docId": "doc-tech-aapl-zh",
+      "url": "https://cn.example.com/finance/aapl-q3-zh",
+      "originRoot": "https://cn.example.com/finance/aapl-q3-zh",
+      "title": "苹果公司 2026 第三季度硬件与营收追踪",
+      "fetchedAt": "2026-01-01T00:00:00Z",
+      "units": [
+        {
+          "unitId": "u-tech-aapl-zh",
+          "entityName": "苹果公司",
+          "language": "zh",
+          "text": "苹果公司第三季度芯片供应链稳健，终端营收达到 949 亿美元。",
+          "claim": {
+            "subject": "苹果公司",
+            "metric": "Q3 revenue",
+            "value": 94.9,
+            "unit": "billion_USD"
+          },
+          "span": [
+            0,
+            34
+          ]
+        }
+      ]
+    },
+    {
+      "docId": "doc-tech-quantum-x",
+      "url": "https://tech.example.com/quantum-x-interconnect",
+      "originRoot": "https://tech.example.com/quantum-x-interconnect",
+      "title": "Quantum-X Optical Interconnect Validation",
+      "fetchedAt": "2026-01-01T00:00:00Z",
+      "units": [
+        {
+          "unitId": "u-tech-quantum-x",
+          "entityName": "Quantum-X",
+          "text": "Quantum-X photonic interconnect sustained 1.6 Tbps across 64-GPU racks.",
+          "claim": {
+            "subject": "Quantum-X",
+            "metric": "bandwidth",
+            "value": 1.6,
+            "unit": "Tbps"
+          },
+          "span": [
+            0,
+            72
+          ]
+        }
+      ]
+    },
+    {
+      "docId": "doc-tech-policy-rate",
+      "url": "https://ecb.example.eu/press/2026-01-rate",
+      "originRoot": "https://ecb.example.eu/press/2026-01-rate",
+      "title": "Regional Benchmark Policy Interest Rate Update",
+      "fetchedAt": "2026-01-01T00:00:00Z",
+      "units": [
+        {
+          "unitId": "u-tech-policy-rate",
+          "entityName": "Eurozone Benchmark",
+          "text": "Benchmark policy interest rate settled at 4.75% for Q1 industrial lending.",
+          "claim": {
+            "subject": "policy_interest_rate",
+            "metric": "rate",
+            "value": "4.75%",
+            "unit": "percent"
+          },
+          "span": [
+            0,
+            74
+          ]
+        }
+      ]
+    }
+  ]
+}

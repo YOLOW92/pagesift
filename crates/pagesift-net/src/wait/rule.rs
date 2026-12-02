@@ -2,8 +2,60 @@
 
 use pagesift_stat::Delta;
 use pagesift_stat::beta::wilson;
+use pagesift_stat::change::ShiryaevRoberts;
 use pagesift_stat::sketch::Sketch;
 use pagesift_stat::survival::RiskRow;
+
+// [策略] 对数延迟最小夹紧 1 µs，防止零耗时导致 ln(0) = -inf
+const MIN_LN_LATENCY_SECS: f64 = 1e-6;
+// [策略] Shiryaev-Roberts 对数延迟跳变分辨率 1.5（半门槛 0.75 ≈ 2.1x 抖动免疫，目标 4.5x+ 体制偏移）
+const LN_SHIFT_RESOLUTION: f64 = 1.5;
+// [策略] 对数延迟最小观测方差下界 0.5，避免零方差合成序列因单次尾延迟抖动误重置
+const MIN_LN_LATENCY_VAR: f64 = 0.5;
+// [策略] 至少积累 24 个已完成样本后才允许检测延迟体制跳变
+const MIN_LATENCY_SHIFT_SAMPLES: u64 = 24;
+// [策略] 单步对数似然比封顶 1.5，避免单次重尾离群样本触发重置
+const MAX_LATENCY_STEP_LLR: f64 = 1.5;
+// [策略] 流式 Survival 结构重置显著性水平 1e-5（ARL_0 >= 10^5，防止长平稳分布偶发尾部聚集误重置，真跳变约 8 样本内触发）
+const LATENCY_SHIFT_ALPHA: f64 = 1e-5;
+
+pub(crate) struct LatencyShiftDetector(ShiryaevRoberts);
+
+impl LatencyShiftDetector {
+    pub(crate) fn new(delta: Delta) -> Self {
+        let sr_delta = Delta::new(delta.get().min(LATENCY_SHIFT_ALPHA)).unwrap_or(delta);
+        Self(ShiryaevRoberts::new(LN_SHIFT_RESOLUTION, sr_delta))
+    }
+
+    pub(crate) fn push(&mut self, elapsed_secs: f64) -> bool {
+        if !elapsed_secs.is_finite() || elapsed_secs < 0.0 {
+            return false;
+        }
+        let x = elapsed_secs.max(MIN_LN_LATENCY_SECS).ln();
+        let n = self.0.segment().count();
+        if n >= MIN_LATENCY_SHIFT_SAMPLES {
+            let mu = self.0.segment().mean();
+            let raw_var = self.0.segment().variance();
+            let nf = n as f64;
+            if mu.is_finite() && raw_var.is_finite() {
+                let eff_var = (raw_var * (nf + 1.0) / (nf - 2.0)).max(MIN_LN_LATENCY_VAR);
+                let scale = LN_SHIFT_RESOLUTION / eff_var;
+                let diff = x - mu;
+                let llr_up = (scale * (diff - 0.5 * LN_SHIFT_RESOLUTION))
+                    .clamp(-MAX_LATENCY_STEP_LLR, MAX_LATENCY_STEP_LLR);
+                let llr_down = (scale * (-diff - 0.5 * LN_SHIFT_RESOLUTION))
+                    .clamp(-MAX_LATENCY_STEP_LLR, MAX_LATENCY_STEP_LLR);
+                if self.0.push_llr(llr_up, llr_down).is_some() {
+                    let _ = self.0.push_with_floor(x, u64::MAX, MIN_LN_LATENCY_VAR);
+                    return true;
+                }
+            }
+        }
+        self.0
+            .push_with_floor(x, u64::MAX, MIN_LN_LATENCY_VAR)
+            .is_some()
+    }
+}
 
 /// `Ŝ(x)`：KM 表里时间 ≤ x 的最后一行之后的生存值。
 fn survival_at(rows: &[RiskRow], x: f64) -> f64 {

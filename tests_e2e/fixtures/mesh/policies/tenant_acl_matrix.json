@@ -1,0 +1,73 @@
+{
+  "tenants": {
+    "tenant-alpha": {
+      "token": "tok-alpha-valid-2026",
+      "allowedScopes": [
+        "finance:read",
+        "memory:read",
+        "events:subscribe",
+        "match:read"
+      ],
+      "deniedTenants": [
+        "tenant-beta",
+        "tenant-gamma"
+      ]
+    },
+    "tenant-beta": {
+      "token": "tok-beta-valid-2026",
+      "allowedScopes": [
+        "energy:read",
+        "memory:read",
+        "events:subscribe",
+        "trust:admin"
+      ],
+      "deniedTenants": [
+        "tenant-alpha"
+      ]
+    },
+    "tenant-gamma": {
+      "token": "tok-gamma-valid-2026",
+      "allowedScopes": [
+        "tech:read"
+      ]
+    }
+  },
+  "invalidTokens": {
+    "tampered": "tok-alpha-valid-2026.tampered-sig",
+    "expired": "tok-alpha-expired-2024",
+    "forged": "Bearer-forged-000000"
+  },
+  "nonTransitiveChain": {
+    "A": "node-a",
+    "B": "node-b",
+    "C": "node-c",
+    "trustEdges": [
+      {
+        "from": "node-a",
+        "to": "node-b",
+        "level": "direct_trusted"
+      },
+      {
+        "from": "node-b",
+        "to": "node-c",
+        "level": "direct_trusted"
+      }
+    ],
+    "forbiddenUpgrade": [
+      "highTrust",
+      "verified",
+      "direct_trusted"
+    ],
+    "claimFromC": {
+      "claimId": "c-origin-claim-1",
+      "originNode": "node-c",
+      "relayedBy": "node-b",
+      "text": "Node C preliminary grid utilization forecast 88%."
+    }
+  },
+  "asymmetricRawBoundary": {
+    "secretRawMarker": "SECRET_RAW_SPAN_99",
+    "conclusionText": "FY2026 capital buffer exceeds regulatory minimum by 18%.",
+    "rawPrivateText": "Internal audit memo [SECRET_RAW_SPAN_99]: raw ledger account #4401 balance."
+  }
+}

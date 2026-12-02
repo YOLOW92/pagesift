@@ -1,0 +1,252 @@
+{
+  "schema_version": "1.0",
+  "admission_rule": {
+    "edge_total_ram_threshold_mb": 1024,
+    "max_avail_ram_ratio": 0.7,
+    "forbidden_edge_workloads": [
+      "HeavyCompute",
+      "GpuOcr",
+      "BrowserRender"
+    ]
+  },
+  "nodes": [
+    {
+      "node_id": "aiseek-main",
+      "mode": "Server",
+      "vcpus": 6,
+      "isa_flags": [
+        "AVX2"
+      ],
+      "total_ram_mb": 15360,
+      "avail_ram_mb": 13200,
+      "swap_mb": 0,
+      "disk_avail_mb": 81920,
+      "gpu": null,
+      "has_local_browser": true,
+      "has_docker": true,
+      "region": "aiseek-main",
+      "rtt_ms_estimate": 25,
+      "provider": "aiseek",
+      "ipv4_only": false,
+      "no_build": false,
+      "cost_cu_hr": 0.0
+    },
+    {
+      "node_id": "aiseek-vps2",
+      "mode": "Server",
+      "vcpus": 2,
+      "isa_flags": [
+        "AVX2"
+      ],
+      "total_ram_mb": 7884,
+      "avail_ram_mb": 6800,
+      "swap_mb": 0,
+      "disk_avail_mb": 40960,
+      "gpu": null,
+      "has_local_browser": false,
+      "has_docker": true,
+      "region": "aiseek-vps2",
+      "rtt_ms_estimate": 35,
+      "provider": "aiseek",
+      "ipv4_only": false,
+      "no_build": false,
+      "cost_cu_hr": 0.0
+    },
+    {
+      "node_id": "oracle-tokyo",
+      "mode": "Server",
+      "vcpus": 2,
+      "isa_flags": [
+        "AVX2"
+      ],
+      "total_ram_mb": 952,
+      "avail_ram_mb": 700,
+      "swap_mb": 0,
+      "disk_avail_mb": 20480,
+      "gpu": null,
+      "has_local_browser": false,
+      "has_docker": true,
+      "region": "ap-tokyo",
+      "rtt_ms_estimate": 18,
+      "provider": "oracle",
+      "ipv4_only": false,
+      "no_build": true,
+      "cost_cu_hr": 0.0
+    },
+    {
+      "node_id": "aiseek-jp",
+      "mode": "Server",
+      "vcpus": 2,
+      "isa_flags": [
+        "AVX2"
+      ],
+      "total_ram_mb": 836,
+      "avail_ram_mb": 620,
+      "swap_mb": 0,
+      "disk_avail_mb": 16384,
+      "gpu": null,
+      "has_local_browser": false,
+      "has_docker": false,
+      "region": "jp-east",
+      "rtt_ms_estimate": 20,
+      "provider": "aiseek",
+      "ipv4_only": true,
+      "no_build": true,
+      "cost_cu_hr": 0.0
+    },
+    {
+      "node_id": "instabox",
+      "mode": "Server",
+      "vcpus": 2,
+      "isa_flags": [
+        "AVX2"
+      ],
+      "total_ram_mb": 2048,
+      "avail_ram_mb": 1536,
+      "swap_mb": 0,
+      "disk_avail_mb": 10240,
+      "gpu": null,
+      "has_local_browser": false,
+      "has_docker": false,
+      "region": "instabox",
+      "rtt_ms_estimate": 45,
+      "provider": "instabox",
+      "ipv4_only": false,
+      "no_build": true,
+      "template": true,
+      "cost_cu_hr": 0.0
+    },
+    {
+      "node_id": "colab-cpu-std-intel",
+      "mode": "Server",
+      "vcpus": 2,
+      "isa_flags": [
+        "AVX2",
+        "FMA",
+        "AES"
+      ],
+      "total_ram_mb": 12974,
+      "avail_ram_mb": 11500,
+      "swap_mb": 0,
+      "disk_avail_mb": 231219,
+      "gpu": null,
+      "has_local_browser": false,
+      "has_docker": false,
+      "region": "us-central1",
+      "rtt_ms_estimate": 120,
+      "provider": "colab",
+      "ipv4_only": false,
+      "no_build": false,
+      "cost_cu_hr": 0.08
+    },
+    {
+      "node_id": "colab-cpu-std-amd",
+      "mode": "Server",
+      "vcpus": 2,
+      "isa_flags": [
+        "AVX2",
+        "FMA",
+        "AES",
+        "SHA_NI"
+      ],
+      "total_ram_mb": 12974,
+      "avail_ram_mb": 11500,
+      "swap_mb": 0,
+      "disk_avail_mb": 231219,
+      "gpu": null,
+      "has_local_browser": false,
+      "has_docker": false,
+      "region": "us-east4",
+      "rtt_ms_estimate": 130,
+      "provider": "colab",
+      "ipv4_only": false,
+      "no_build": false,
+      "cost_cu_hr": 0.08
+    },
+    {
+      "node_id": "colab-cpu-hm-amd",
+      "mode": "Server",
+      "vcpus": 8,
+      "isa_flags": [
+        "AVX2",
+        "FMA",
+        "AES",
+        "SHA_NI"
+      ],
+      "total_ram_mb": 52213,
+      "avail_ram_mb": 48000,
+      "swap_mb": 0,
+      "disk_avail_mb": 231219,
+      "gpu": null,
+      "has_local_browser": false,
+      "has_docker": false,
+      "region": "asia-east1",
+      "rtt_ms_estimate": 55,
+      "provider": "colab",
+      "ipv4_only": false,
+      "no_build": false,
+      "cost_cu_hr": 0.26
+    },
+    {
+      "node_id": "colab-t4-std",
+      "mode": "Server",
+      "vcpus": 2,
+      "isa_flags": [
+        "AVX2",
+        "AVX512F",
+        "AVX512BW",
+        "AVX512VL",
+        "FMA",
+        "AES"
+      ],
+      "total_ram_mb": 12974,
+      "avail_ram_mb": 11500,
+      "swap_mb": 0,
+      "disk_avail_mb": 241356,
+      "gpu": {
+        "model": "Tesla T4",
+        "vram_mb": 15360,
+        "cc": "7.5"
+      },
+      "has_local_browser": false,
+      "has_docker": false,
+      "region": "asia-southeast1",
+      "rtt_ms_estimate": 75,
+      "provider": "colab",
+      "ipv4_only": false,
+      "no_build": false,
+      "cost_cu_hr": 1.24
+    },
+    {
+      "node_id": "colab-l4",
+      "mode": "Server",
+      "vcpus": 12,
+      "isa_flags": [
+        "AVX2",
+        "AVX512F",
+        "AVX512BW",
+        "AVX512VL",
+        "AVX512_VNNI",
+        "FMA",
+        "AES"
+      ],
+      "total_ram_mb": 54231,
+      "avail_ram_mb": 50000,
+      "swap_mb": 0,
+      "disk_avail_mb": 241356,
+      "gpu": {
+        "model": "NVIDIA L4",
+        "vram_mb": 23034,
+        "cc": "8.9"
+      },
+      "has_local_browser": false,
+      "has_docker": false,
+      "region": "asia-southeast1",
+      "rtt_ms_estimate": 70,
+      "provider": "colab",
+      "ipv4_only": false,
+      "no_build": false,
+      "cost_cu_hr": 2.33
+    }
+  ]
+}

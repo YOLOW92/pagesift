@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use pagesift_api::types::{DocChunk, Document};
-use pagesift_extract::evidence::extract_structured_with_evidence;
+use pagesift_extract::evidence::extract_structured_with_evidence_dom;
 use pagesift_graph::evidence::align_traces;
 use pagesift_graph::{
     ClaimRecord, DocNode, DocumentInput, EvidenceSpan, ExtractionMethod, GraphOptions,
@@ -9,6 +9,7 @@ use pagesift_graph::{
     SubjectKeySource, build_indexed_blocks_checked, collect_json_traces,
     detect_conflicts_with_lineage, normalize_field_key, resolve_entity_subject_keys,
 };
+use pagesift_html::Tag;
 use serde_json::Value;
 
 #[derive(Debug, Clone)]
@@ -22,32 +23,51 @@ pub struct CapturedMember {
     pub raw_html: Option<String>,
 }
 
+// [策略] DOM 显式遍历栈初始容量
+const STACK_INIT_CAP: usize = 64;
+
 /// Extract evidence traces from HTML metadata islands (JSON-LD, Microdata, OpenGraph) and hydration JSON.
 pub fn collect_structured_html_traces(html: &str, url: Option<&str>) -> Vec<RawFieldTrace> {
     if html.is_empty() {
         return Vec::new();
     }
-    let mut traces = extract_structured_with_evidence(html, url).traces;
+    let dom = pagesift_html::Html::parse(html);
+    let mut traces = extract_structured_with_evidence_dom(&dom, url).traces;
     if html.contains("__NEXT_DATA__") || html.contains("__NUXT_DATA__") {
-        let dom = pagesift_html::Html::parse(html);
-        if let Ok(sel) =
-            pagesift_html::Selector::parse("script#__NEXT_DATA__, script#__NUXT_DATA__")
-        {
-            for el in dom.select(&sel) {
-                let script_id = el
-                    .as_element()
-                    .and_then(|e| e.attr("id"))
-                    .unwrap_or("hydration")
-                    .to_string();
-                let raw = el.text();
-                let trimmed = raw.trim();
-                if !trimmed.is_empty()
-                    && let Ok(val) = serde_json::from_str::<Value>(trimmed)
-                {
-                    let method = ExtractionMethod::HydrationJson { script_id };
-                    collect_json_traces(&val, "", &method, false, url, &mut traces);
+        let skip_body = !dom.has_body_meta();
+        let mut stack = Vec::with_capacity(STACK_INIT_CAP);
+        stack.push(dom.root());
+        while let Some(parent) = stack.pop() {
+            let base = stack.len();
+            for node in parent.children() {
+                let Some(el) = node.as_element() else {
+                    continue;
+                };
+                match el.tag() {
+                    Tag::Body if skip_body => continue,
+                    Tag::Style | Tag::Svg => continue,
+                    Tag::Script => {
+                        let Some(script_id) = el.attr("id") else {
+                            continue;
+                        };
+                        if script_id != "__NEXT_DATA__" && script_id != "__NUXT_DATA__" {
+                            continue;
+                        }
+                        let raw = node.text();
+                        let trimmed = raw.trim();
+                        if !trimmed.is_empty()
+                            && let Ok(val) = serde_json::from_str::<Value>(trimmed)
+                        {
+                            let method = ExtractionMethod::HydrationJson {
+                                script_id: script_id.to_string(),
+                            };
+                            collect_json_traces(&val, "", &method, false, url, &mut traces);
+                        }
+                    }
+                    _ => stack.push(node),
                 }
             }
+            stack[base..].reverse();
         }
     }
     traces

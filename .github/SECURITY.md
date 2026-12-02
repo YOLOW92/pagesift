@@ -21,8 +21,8 @@ Security fixes go into the latest release line only; upgrade to its newest patch
 
 | Version | Supported |
 |---|---|
-| 1.7.x | ✅ |
-| < 1.7 | ❌ |
+| 1.8.x | ✅ |
+| < 1.8 | ❌ |
 
 ## Reporting a vulnerability
 

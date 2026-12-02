@@ -5,6 +5,11 @@ use super::*;
 
 static CPU_CAPACITY: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
 static CPU_GROUPS: std::sync::OnceLock<Vec<pagesift_flow::CpuSet>> = std::sync::OnceLock::new();
+static PRESSURE_THROTTLED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static LAST_PRESSURE_WORKERS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+static ADAPT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// 进程可用的 CPU 数，由建运行时的一方在**绑核之前**设置。
 ///
@@ -59,18 +64,80 @@ pub fn pool() -> &'static pagesift_flow::Pool {
     &POOL
 }
 
+fn adapt_pool_workers(pressure: pagesift_net::resources::MemoryPressure) {
+    let _guard = ADAPT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let base = pool().workers();
+    let target = pagesift_net::resources::active_budget()
+        .effective_cpu_threads(pressure)
+        .min(base)
+        .max(1);
+    let prev = LAST_PRESSURE_WORKERS.swap(target, std::sync::atomic::Ordering::AcqRel);
+    if prev != target && pool().effective_workers() != target {
+        pool().set_effective_workers(target);
+    }
+    PRESSURE_THROTTLED.store(
+        pressure != pagesift_net::resources::MemoryPressure::Normal,
+        std::sync::atomic::Ordering::Release,
+    );
+}
+
+fn on_memory_pressure(pressure: pagesift_net::resources::MemoryPressure) {
+    if pressure >= pagesift_net::resources::MemoryPressure::High {
+        pagesift_compress::shrink_tls_buffers();
+    }
+    if pressure == pagesift_net::resources::MemoryPressure::Critical {
+        pagesift_sys::trim_memory();
+    }
+    adapt_pool_workers(pressure);
+}
+
+pub(super) fn sync_pool_pressure() {
+    if PRESSURE_THROTTLED.load(std::sync::atomic::Ordering::Acquire) {
+        adapt_pool_workers(pagesift_net::resources::memory_pressure());
+    }
+}
+
+pub(super) fn zstd_decompress_bounded(
+    bytes: &[u8],
+    max_out: usize,
+) -> Result<Vec<u8>, pagesift_office::Error> {
+    let budget = pagesift_net::resources::active_budget();
+    let pressure_high =
+        pagesift_net::resources::memory_pressure() >= pagesift_net::resources::MemoryPressure::High;
+    pagesift_compress::decompress_with_budget(
+        bytes,
+        max_out,
+        1,
+        budget.memory_cap_bytes,
+        pressure_high,
+    )
+    .map_err(|e| match e {
+        pagesift_compress::Error::TooLarge => pagesift_office::Error::TooLarge("decompressed size"),
+        pagesift_compress::Error::Unsupported(msg) => {
+            pagesift_office::Error::Unsupported(msg.into())
+        }
+        pagesift_compress::Error::Corrupt(msg) => {
+            pagesift_office::Error::Malformed(format!("zstd: {msg}"))
+        }
+    })
+}
+
 /// 起工人池，并把网络层的解压接到工人上。可重复调用。
 pub(super) fn install() {
     static HOOK: std::sync::Once = std::sync::Once::new();
     HOOK.call_once(|| {
         pool();
         pagesift_net::set_cpu_executor(|job| pool().spawn(job), || pool().round_trip());
+        pagesift_net::set_in_worker_probe(pagesift_flow::Pool::in_worker);
+        pagesift_net::resources::register_pressure_hook(on_memory_pressure);
+        pagesift_office::set_zstd_decompress_hook(zstd_decompress_bounded);
     });
 }
 
 pub(super) async fn cpu_task<T: Send + 'static>(
     f: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, ApiError> {
+    sync_pool_pressure();
     pool()
         .run(None, f)
         .await
@@ -81,8 +148,55 @@ pub(crate) async fn cpu_task_keyed<T: Send + 'static>(
     key: u64,
     f: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, ApiError> {
+    sync_pool_pressure();
     pool()
         .run(Some(key), f)
         .await
         .map_err(|e| ApiError::new(ErrorCode::Internal, e.to_string()))
+}
+
+#[cfg(test)]
+mod m1_3a_cpu_tests {
+    use super::*;
+
+    #[test]
+    fn pressure_hook_throttles_and_recovers_on_sync() {
+        install();
+        let base = pool().workers();
+        let prev = pagesift_net::resources::active_budget();
+        let mut budget =
+            pagesift_net::resources::ExecutionBudget::cpu_only(base.max(4), usize::MAX, None);
+        budget.max_cpu_threads = base.max(4);
+        pagesift_net::resources::set_execution_budget(budget);
+
+        on_memory_pressure(pagesift_net::resources::MemoryPressure::Critical);
+        assert_eq!(pool().effective_workers(), 1);
+        assert!(PRESSURE_THROTTLED.load(std::sync::atomic::Ordering::Acquire));
+
+        // Simulate recovery back to Normal pressure and sync at task entry
+        pagesift_net::resources::set_execution_budget(budget);
+        sync_pool_pressure();
+        assert_eq!(pool().effective_workers(), base);
+        assert!(!PRESSURE_THROTTLED.load(std::sync::atomic::Ordering::Acquire));
+
+        pagesift_net::resources::clear_execution_budget();
+        let _ = prev;
+    }
+
+    #[test]
+    fn zstd_decompress_bounded_enforces_size_limit_and_maps_errors() {
+        let payload = b"hello pagesift zstd bounded decompression test ".repeat(100);
+        let compressed = pagesift_compress::compress(&payload, 3);
+        let ok = zstd_decompress_bounded(&compressed, payload.len() + 64).expect("decompress");
+        assert_eq!(ok, payload);
+
+        let too_large = zstd_decompress_bounded(&compressed, 16);
+        assert!(matches!(
+            too_large,
+            Err(pagesift_office::Error::TooLarge("decompressed size"))
+        ));
+
+        let corrupt = zstd_decompress_bounded(b"\x28\xb5\x2f\xfdnot_valid_frame", 1024);
+        assert!(matches!(corrupt, Err(pagesift_office::Error::Malformed(_))));
+    }
 }

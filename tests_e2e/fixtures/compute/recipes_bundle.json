@@ -1,0 +1,68 @@
+{
+  "recipe_gross_margin_yoy": {
+    "recipeId": "recipe_gross_margin_yoy",
+    "v1": {
+      "version": 1,
+      "name": "Quarterly Gross Margin & Revenue YoY (Simple Avg)",
+      "applicableDomains": ["semiconductors", "tech"],
+      "requiredParams": ["entity", "period"],
+      "paramSchema": {
+        "entity": {"type": "string", "required": true},
+        "period": {"type": "string", "required": true},
+        "targetCurrency": {"type": "string", "default": "USD"}
+      },
+      "alignRules": {"requireSameCurrency": true, "requireSameUnit": true, "allowImplicitFx": false},
+      "formula": "(revenue - cogs) / revenue",
+      "aggregationMode": "simple_mean"
+    },
+    "v2": {
+      "version": 2,
+      "name": "Quarterly Gross Margin & Revenue YoY (Weighted Avg)",
+      "applicableDomains": ["semiconductors", "tech"],
+      "requiredParams": ["entity", "period"],
+      "paramSchema": {
+        "entity": {"type": "string", "required": true},
+        "period": {"type": "string", "required": true},
+        "targetCurrency": {"type": "string", "default": "USD"}
+      },
+      "alignRules": {"requireSameCurrency": true, "requireSameUnit": true, "allowImplicitFx": false},
+      "formula": "(revenue - cogs) / revenue",
+      "aggregationMode": "revenue_weighted_mean"
+    }
+  },
+  "recipe_bank_car": {
+    "recipeId": "recipe_bank_car",
+    "version": 1,
+    "name": "Bank Capital Adequacy Ratio (Tier 1 + Tier 2 / RWA)",
+    "applicableDomains": ["banking"],
+    "requiredParams": ["entity", "period"],
+    "paramSchema": {
+      "entity": {"type": "string", "required": true},
+      "period": {"type": "string", "required": true}
+    },
+    "formula": "(tier1_capital + tier2_capital) / risk_weighted_assets"
+  },
+  "cyclic_recipes": [
+    {
+      "recipeId": "recipe_cycle_r1",
+      "version": 1,
+      "dependencies": ["recipe_cycle_r2"],
+      "requiredParams": ["entity"],
+      "formula": "recipe_cycle_r2(entity) * 1.1"
+    },
+    {
+      "recipeId": "recipe_cycle_r2",
+      "version": 1,
+      "dependencies": ["recipe_cycle_r1"],
+      "requiredParams": ["entity"],
+      "formula": "recipe_cycle_r1(entity) + 5.0"
+    },
+    {
+      "recipeId": "recipe_cycle_self",
+      "version": 1,
+      "dependencies": ["recipe_cycle_self"],
+      "requiredParams": ["entity"],
+      "formula": "recipe_cycle_self(entity) + 1.0"
+    }
+  ]
+}

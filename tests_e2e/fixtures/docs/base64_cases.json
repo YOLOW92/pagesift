@@ -1,0 +1,25 @@
+{
+  "valid_png_b64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP4z8DwHwAFAAH/VscvDQAAAABJRU5ErkJggg==",
+  "valid_ascii": {
+    "input": "SGVsbG8sIFBhZ2VTaWZ0IQ==",
+    "expected_utf8": "Hello, PageSift!"
+  },
+  "invalid_cases": [
+    {
+      "name": "bad_alphabet",
+      "input": "Zm9v@bar"
+    },
+    {
+      "name": "bad_padding_one_eq",
+      "input": "Zm9v="
+    },
+    {
+      "name": "bad_padding_triple_eq",
+      "input": "Z==="
+    },
+    {
+      "name": "mod4_eq_1",
+      "input": "abcde"
+    }
+  ]
+}

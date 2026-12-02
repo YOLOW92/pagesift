@@ -1,0 +1,276 @@
+{
+  "schema_version": "1.0",
+  "workload_classes": [
+    "LightEdge",
+    "CpuParse",
+    "HeavyCompute",
+    "GpuOcr",
+    "BrowserRender",
+    "MeshSync"
+  ],
+  "tasks": [
+    {
+      "task_id": "light_edge_http",
+      "min_ram_mb": 64,
+      "preferred_isa": [],
+      "requires_gpu": false,
+      "min_vram_mb": 0,
+      "requires_browser": false,
+      "workload_class": "LightEdge",
+      "oracle": {
+        "allowed_node_ids": [
+          "aiseek-main",
+          "aiseek-vps2",
+          "oracle-tokyo",
+          "aiseek-jp",
+          "instabox",
+          "colab-cpu-std-intel",
+          "colab-cpu-std-amd",
+          "colab-cpu-hm-amd",
+          "colab-t4-std",
+          "colab-l4"
+        ],
+        "forbidden_node_ids": [],
+        "preferred_node_ids": [
+          "aiseek-main",
+          "aiseek-vps2",
+          "oracle-tokyo",
+          "aiseek-jp",
+          "instabox",
+          "colab-cpu-std-intel",
+          "colab-cpu-std-amd",
+          "colab-cpu-hm-amd",
+          "colab-t4-std",
+          "colab-l4"
+        ]
+      }
+    },
+    {
+      "task_id": "cpu_parse_sha_ni",
+      "min_ram_mb": 256,
+      "preferred_isa": [
+        "SHA_NI"
+      ],
+      "requires_gpu": false,
+      "min_vram_mb": 0,
+      "requires_browser": false,
+      "workload_class": "CpuParse",
+      "oracle": {
+        "allowed_node_ids": [
+          "aiseek-main",
+          "aiseek-vps2",
+          "oracle-tokyo",
+          "aiseek-jp",
+          "instabox",
+          "colab-cpu-std-intel",
+          "colab-cpu-std-amd",
+          "colab-cpu-hm-amd",
+          "colab-t4-std",
+          "colab-l4"
+        ],
+        "forbidden_node_ids": [],
+        "preferred_node_ids": [
+          "colab-cpu-std-amd",
+          "colab-cpu-hm-amd"
+        ]
+      }
+    },
+    {
+      "task_id": "ram_boundary_450m",
+      "min_ram_mb": 450,
+      "preferred_isa": [
+        "AVX2"
+      ],
+      "requires_gpu": false,
+      "min_vram_mb": 0,
+      "requires_browser": false,
+      "workload_class": "CpuParse",
+      "oracle": {
+        "allowed_node_ids": [
+          "aiseek-main",
+          "aiseek-vps2",
+          "oracle-tokyo",
+          "instabox",
+          "colab-cpu-std-intel",
+          "colab-cpu-std-amd",
+          "colab-cpu-hm-amd",
+          "colab-t4-std",
+          "colab-l4"
+        ],
+        "forbidden_node_ids": [
+          "aiseek-jp"
+        ],
+        "preferred_node_ids": [
+          "aiseek-main",
+          "aiseek-vps2",
+          "oracle-tokyo",
+          "instabox",
+          "colab-cpu-std-intel",
+          "colab-cpu-std-amd",
+          "colab-cpu-hm-amd",
+          "colab-t4-std",
+          "colab-l4"
+        ]
+      }
+    },
+    {
+      "task_id": "heavy_compute_2g",
+      "min_ram_mb": 2048,
+      "preferred_isa": [
+        "AVX512F"
+      ],
+      "requires_gpu": false,
+      "min_vram_mb": 0,
+      "requires_browser": false,
+      "workload_class": "HeavyCompute",
+      "oracle": {
+        "allowed_node_ids": [
+          "aiseek-main",
+          "aiseek-vps2",
+          "colab-cpu-std-intel",
+          "colab-cpu-std-amd",
+          "colab-cpu-hm-amd",
+          "colab-t4-std",
+          "colab-l4"
+        ],
+        "forbidden_node_ids": [
+          "oracle-tokyo",
+          "aiseek-jp",
+          "instabox"
+        ],
+        "preferred_node_ids": [
+          "colab-t4-std",
+          "colab-l4"
+        ]
+      }
+    },
+    {
+      "task_id": "heavy_compute_8g",
+      "min_ram_mb": 8192,
+      "preferred_isa": [
+        "AVX2"
+      ],
+      "requires_gpu": false,
+      "min_vram_mb": 0,
+      "requires_browser": false,
+      "workload_class": "HeavyCompute",
+      "oracle": {
+        "allowed_node_ids": [
+          "aiseek-main",
+          "colab-cpu-hm-amd",
+          "colab-l4"
+        ],
+        "forbidden_node_ids": [
+          "aiseek-vps2",
+          "oracle-tokyo",
+          "aiseek-jp",
+          "instabox",
+          "colab-cpu-std-intel",
+          "colab-cpu-std-amd",
+          "colab-t4-std"
+        ],
+        "preferred_node_ids": [
+          "aiseek-main",
+          "colab-cpu-hm-amd",
+          "colab-l4"
+        ]
+      }
+    },
+    {
+      "task_id": "gpu_ocr_pdf",
+      "min_ram_mb": 4096,
+      "preferred_isa": [
+        "AVX512F"
+      ],
+      "requires_gpu": true,
+      "min_vram_mb": 4096,
+      "requires_browser": false,
+      "workload_class": "GpuOcr",
+      "oracle": {
+        "allowed_node_ids": [
+          "colab-t4-std",
+          "colab-l4"
+        ],
+        "forbidden_node_ids": [
+          "aiseek-main",
+          "aiseek-vps2",
+          "oracle-tokyo",
+          "aiseek-jp",
+          "instabox",
+          "colab-cpu-std-intel",
+          "colab-cpu-std-amd",
+          "colab-cpu-hm-amd"
+        ],
+        "preferred_node_ids": [
+          "colab-t4-std",
+          "colab-l4"
+        ]
+      }
+    },
+    {
+      "task_id": "browser_render_spa",
+      "min_ram_mb": 512,
+      "preferred_isa": [],
+      "requires_gpu": false,
+      "min_vram_mb": 0,
+      "requires_browser": true,
+      "workload_class": "BrowserRender",
+      "oracle": {
+        "allowed_node_ids": [
+          "aiseek-main"
+        ],
+        "forbidden_node_ids": [
+          "aiseek-vps2",
+          "oracle-tokyo",
+          "aiseek-jp",
+          "instabox",
+          "colab-cpu-std-intel",
+          "colab-cpu-std-amd",
+          "colab-cpu-hm-amd",
+          "colab-t4-std",
+          "colab-l4"
+        ],
+        "preferred_node_ids": [
+          "aiseek-main"
+        ]
+      }
+    },
+    {
+      "task_id": "mesh_sync_delta",
+      "min_ram_mb": 512,
+      "preferred_isa": [
+        "AVX2"
+      ],
+      "requires_gpu": false,
+      "min_vram_mb": 0,
+      "requires_browser": false,
+      "workload_class": "MeshSync",
+      "oracle": {
+        "allowed_node_ids": [
+          "aiseek-main",
+          "aiseek-vps2",
+          "instabox",
+          "colab-cpu-std-intel",
+          "colab-cpu-std-amd",
+          "colab-cpu-hm-amd",
+          "colab-t4-std",
+          "colab-l4"
+        ],
+        "forbidden_node_ids": [
+          "oracle-tokyo",
+          "aiseek-jp"
+        ],
+        "preferred_node_ids": [
+          "aiseek-main",
+          "aiseek-vps2",
+          "instabox",
+          "colab-cpu-std-intel",
+          "colab-cpu-std-amd",
+          "colab-cpu-hm-amd",
+          "colab-t4-std",
+          "colab-l4"
+        ]
+      }
+    }
+  ]
+}

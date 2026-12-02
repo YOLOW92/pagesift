@@ -37,6 +37,7 @@ pub(crate) use cpu::cpu_task_keyed;
 mod csv_text;
 mod egress_route;
 mod extract;
+mod fast_text;
 mod feed;
 mod fetch;
 mod fetch_non_html;
@@ -83,10 +84,7 @@ pub const CJK_WEIGHT: usize = 3;
 
 /// 正文的加权长度：空白不算，中日韩文字按 [`CJK_WEIGHT`] 算。
 pub fn text_weight(s: &str) -> usize {
-    s.chars()
-        .filter(|c| !c.is_whitespace())
-        .map(|c| if is_cjk(c) { CJK_WEIGHT } else { 1 })
-        .sum()
+    fast_text::text_weight(s)
 }
 
 fn is_cjk(c: char) -> bool {

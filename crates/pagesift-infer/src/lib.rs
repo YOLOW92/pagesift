@@ -1,66 +1,43 @@
-//! 纯 Rust 的小型神经网络推理：张量、卷积与 Transformer 层、safetensors 权重读取。
-//! 给 OCR（PP-OCRv6 检测与识别）用，只做前向、f32。接口上批大小是 1；拼批和 GPU 经 [`exec`] 与
-//! [`backend`] 两个接缝接入，见各自的说明。
-//!
-//! 约定：图像特征是 `[C, H, W]`（PyTorch 的 NCHW 去掉 N），序列是 `[T, C]`。各算子的语义与
-//! PyTorch 同名算子一致（`torch.nn.functional`），实现上可以换更快的算法，但结果只允许浮点舍入差。
+//! 纯 Rust 的小型神经网络推理：张量、卷积与 Transformer 层、safetensors 权重读取（由 [`yolowpdf_infer`] 驱动）。
 
-pub mod backend;
-pub mod exec;
-mod fastmath;
-mod nn;
-pub mod ops;
-mod par;
-mod safetensors;
+#![deny(unsafe_code)]
+#![deny(unsafe_op_in_unsafe_fn)]
 
-pub use nn::{Activation, BN_EPS, BatchNorm, Conv2d, ConvTranspose2d, LayerNorm, Linear, erf};
+pub use yolowpdf_infer::*;
 
-pub use safetensors::Weights;
-
-/// 一个 f32 张量，按行优先连续存放。
-#[derive(Debug, Clone, PartialEq)]
-pub struct Tensor {
-    pub shape: Vec<usize>,
-    pub data: Vec<f32>,
+/// 返回 `yolowpdf-infer::par::PersistentPool` 在当前宿主可触发的最大 CPU 并发度（与 `available_parallelism()` 对齐）。
+#[inline]
+pub fn max_cpu_fanout() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get())
 }
 
-impl Tensor {
-    pub fn new(shape: Vec<usize>, data: Vec<f32>) -> Tensor {
-        assert_eq!(
-            shape.iter().product::<usize>(),
-            data.len(),
-            "形状与数据长度不符"
-        );
-        Tensor { shape, data }
-    }
+/// 根据预算上限计算有效 CPU 并发度（最小为 1，上限受宿主核数约束）。
+#[inline]
+pub fn effective_cpu_fanout(max_cpu_threads: usize) -> usize {
+    max_cpu_fanout().min(max_cpu_threads.max(1)).max(1)
+}
 
-    pub fn zeros(shape: Vec<usize>) -> Tensor {
-        let n = shape.iter().product();
-        Tensor {
-            shape,
-            data: vec![0.0; n],
-        }
-    }
+/// 估算 `f32` 形状张量的连续内存字节数，溢出时返回 `None`。
+#[inline]
+pub fn estimate_f32_tensor_bytes(shape: &[usize]) -> Option<usize> {
+    shape
+        .iter()
+        .try_fold(std::mem::size_of::<f32>(), |acc, &dim| acc.checked_mul(dim))
+}
 
-    /// `[C, H, W]` 的三个维度。
-    pub fn chw(&self) -> (usize, usize, usize) {
-        assert_eq!(self.shape.len(), 3, "需要 [C, H, W]，实际 {:?}", self.shape);
-        (self.shape[0], self.shape[1], self.shape[2])
-    }
-
-    /// `[T, C]` 的两个维度。
-    pub fn tc(&self) -> (usize, usize) {
-        assert_eq!(self.shape.len(), 2, "需要 [T, C]，实际 {:?}", self.shape);
-        (self.shape[0], self.shape[1])
-    }
-
-    pub fn reshape(mut self, shape: Vec<usize>) -> Tensor {
-        assert_eq!(
-            shape.iter().product::<usize>(),
-            self.data.len(),
-            "reshape 元素数不符"
-        );
-        self.shape = shape;
-        self
+/// 受显存配额约束的推理后端作用域：`gpu_vram_cap_bytes == 0` 时跳过加速后端直接走 CPU 路径。
+#[inline]
+pub fn scoped_with_budget<R>(
+    gpu_vram_cap_bytes: usize,
+    b: &dyn backend::Backend,
+    f: impl FnOnce() -> R,
+) -> R {
+    if gpu_vram_cap_bytes == 0 {
+        f()
+    } else {
+        backend::scoped(b, f)
     }
 }
+
+#[cfg(test)]
+mod m1_2b_tests;

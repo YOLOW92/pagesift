@@ -60,7 +60,22 @@ impl RegressionSums {
     /// 解正规方程。样本数不超过维数或 `XᵀX` 奇异（数据没覆盖到某个方向）时返回 `None`：
     /// 信息不足，不靠人为加的正则项凑出答案。
     pub fn fit(&self) -> Option<Fit> {
-        if self.n as usize <= self.k {
+        self.fit_with_dof(self.n as f64)
+    }
+
+    pub(crate) fn decay(&mut self, lambda_f: f64) {
+        for v in &mut self.xtx {
+            *v *= lambda_f;
+        }
+        for v in &mut self.xty {
+            *v *= lambda_f;
+        }
+        self.yty *= lambda_f;
+    }
+
+    pub(crate) fn fit_with_dof(&self, eff_n: f64) -> Option<Fit> {
+        let dof = eff_n - self.k as f64;
+        if self.n as usize <= self.k || !dof.is_finite() || dof <= 0.0 {
             return None;
         }
         let inv = invert_spd(&self.xtx, self.k)?;
@@ -68,9 +83,46 @@ impl RegressionSums {
             .map(|i| (0..self.k).map(|j| inv[i * self.k + j] * self.xty[j]).sum())
             .collect();
         let explained: f64 = beta.iter().zip(&self.xty).map(|(b, v)| b * v).sum();
-        let dof = (self.n as usize - self.k) as f64;
         let s2 = ((self.yty - explained) / dof).max(0.0);
         Some(Fit { beta, inv, s2, dof })
+    }
+
+    // [推导] USL 二次回归固定为 3 维（3x3 平移变换）
+    pub(crate) fn transform_3x3(&mut self, t: &[[f64; 3]; 3]) {
+        const D: usize = 3; // [推导] 3 维二次特征
+        if self.k != D || self.xtx.len() != D * D || self.xty.len() != D {
+            return;
+        }
+        let mut ta = [0.0; D * D];
+        for (i, row) in t.iter().enumerate() {
+            for j in 0..D {
+                ta[i * D + j] = row
+                    .iter()
+                    .enumerate()
+                    .map(|(p, &tip)| tip * self.xtx[p * D + j])
+                    .sum();
+            }
+        }
+        let mut next_xtx = [0.0; D * D];
+        for (i, row) in next_xtx.as_chunks_mut::<D>().0.iter_mut().enumerate() {
+            for (j, tj) in t.iter().enumerate() {
+                row[j] = tj
+                    .iter()
+                    .enumerate()
+                    .map(|(p, &tjp)| ta[i * D + p] * tjp)
+                    .sum();
+            }
+        }
+        let mut next_xty = [0.0; D];
+        for (dst, row) in next_xty.iter_mut().zip(t.iter()) {
+            *dst = row
+                .iter()
+                .zip(self.xty.iter())
+                .map(|(&tip, &yp)| tip * yp)
+                .sum();
+        }
+        self.xtx.copy_from_slice(&next_xtx);
+        self.xty.copy_from_slice(&next_xty);
     }
 }
 

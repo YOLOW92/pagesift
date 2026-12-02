@@ -13,7 +13,7 @@ include = ["src/**", "tests/**", "THIRD-PARTY.md", "Cargo.toml"]
 tools = ["yolowsyntax/tools"]
 
 [dependencies]
-yolowsyntax = "0.1.2"
+yolowsyntax.workspace = true
 
 [[test]]
 name = "grammars"

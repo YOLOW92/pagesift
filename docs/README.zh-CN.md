@@ -2,10 +2,10 @@
 
 <img src="https://raw.githubusercontent.com/YOLOW92/pagesift/main/docs/assets/logo.png" alt="PageSift Logo" width="180" />
 
-# pagesift 1.7.0
+# pagesift 1.8.0
 
-**本地优先的 Rust 网页与文档采集解析引擎——集 HTTP/浏览器抓捕、版面感知 PDF/Office/OCR 解析、持续同步、可验证数据图谱、证据级 AI 上下文编译与实时结论核验于一体。**  
-单个自托管 Rust 二进制，内置 CLI、Firecrawl v1/v2 与 Jina Reader HTTP API、MCP 服务、C ABI，以及 Python / Node.js 原生包。
+**本地优先的 Rust 网页与文档采集解析引擎——原生 YOLOW 解析器、cgroup 感知统一自适应资源治理、持续 Loop 同步、可验证 DataGraph、预算受控 ContextPack 与实时 Resolve 结论核验。**  
+单个自托管 Rust 二进制，内置 CLI、Firecrawl v1/v2 与 Jina Reader HTTP API、MCP 服务、C ABI，以及 Python / Node.js 原生包（支持 Linux、macOS 与 Windows 本地及远程 CDP）。
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](../LICENSE)
 [![Commercial license](https://img.shields.io/badge/commercial-license%20available-green.svg)](COMMERCIAL.md)
@@ -24,7 +24,7 @@
 <!-- section: overview -->
 ## 它是什么
 
-`pagesift` 在单个受内存上限约束的 Rust 进程中，将实时网页、本地二进制文档、归档与长周期监控信源转换为确定性 Markdown、Schema 校验 JSON、带来源谱系的 `DataGraph` 关系图谱、受 Token 与证据约束编译的 `ContextPack` 上下文，以及可持续增量复核的 `Resolve` 结论图谱。HTTP 抓捕、原生格式解析、正文抽取、自适应同步状态、增量上下文索引、确定性七层声明核验与证据存储全部进程内协同运行，无需外挂 Python、JVM 或 Node worker；无头浏览器池、NVIDIA GPU OCR 与用户自带大模型端点仅在需要时按需接入。
+`pagesift` 在单个受内存上限约束的 Rust 进程中，将实时网页、本地二进制文档、归档与长周期监控信源转换为确定性 Markdown、Schema 校验 JSON、带来源谱系的 `DataGraph` 关系图谱、受 Token 与证据约束编译的 `ContextPack` 上下文，以及可持续增量复核的 `Resolve` 结论图谱。跨 **42 个 crate** 工作区全面对齐 6 个原生 `yolow*` 组件（`yolow64`、`yolowzstd`、`yolowdoc`、`yolowhtml`、`yolowsyntax`、`yolowpdf`），共用单一 `SmallCache` 全局分配器、统一 `ExecutionBudget` / `MemoryPressure` / `Admission` 资源治理（含 cgroup `CPUQuota` 线程上限控制）、`--mode standalone|server` 异构节点调度（`NodeCapabilities` + Docker Swarm）、`#![forbid(unsafe_code)]` 与 `#![deny(unsafe_op_in_unsafe_fn)]` 分层内存安全边界，以及作为单元验证核心 Rust 库交付的 `pagesift-mesh` / `pagesift-compute` / `pagesift-runtime`（基于 `pagesift-store` `ns=15` `m`/`k`/`w`；CLI/HTTP/MCP 端点接入与跨节点 HTTP 传输延后），无需外挂 Python、JVM 或 Node worker；本地或远程 CDP 浏览器（含 Windows Win32 Job Object 托管）、NVIDIA GPU OCR 与用户自带大模型端点仅在需要时按需接入。
 
 可替代或协同使用：**Firecrawl**（自托管 v1/v2 API）、**Jina Reader**（`/r/` 与 `/s/`）、**Crawl4AI**、**trafilatura**、**Readability**、**pymupdf4llm**、**Docling**、**Kreuzberg** 与 **xberg**。
 
@@ -40,12 +40,12 @@
 <!-- section: facts -->
 ## 速览
 
-- **分层运行时：** 入口层（`CLI`/`HTTP`/`MCP`/FFI）→ 策略与 SSRF 防护网络 → 自适应采集（`HTTP`/内嵌 JSON/浏览器）→ 原生格式解析与抽取 → `DataGraph`、`Context`、`Resolve` 与只追加存储 → 按 cgroup 定容的 NUMA 工作池（`pagesift-flow`）
+- **分层运行时：** 入口层（`CLI`/`HTTP`/`MCP`/FFI）→ SSRF 防护网络与自适应采集（`HTTP`/内嵌 JSON/本地或远程 CDP）→ 原生 `yolow*` 解析器 → 深化 `Loop`、`DataGraph`、`Context`、`Resolve` 与 `ns=15` `m`/`k`/`w` 核心 Rust 库（`pagesift-mesh`、`pagesift-compute`、`pagesift-runtime`；端点接入延后）→ 统一 `ExecutionBudget` / `MemoryPressure` / `Admission` 与 cgroup 线程治理（`pagesift-flow`）
 - **支持输入：** URL、HTML、PDF（文本层 + 可选 PP-OCRv6 / 公式识别）、上传图片文件（开启 OCR 时）、Office 与 OpenDocument、RTF/WordPerfect/HWP、电子书、邮件、嵌套压缩包（`zip`、`tar`、`7z`）、SQLite/CSV、373 种代码语言与 WARC 归档（[格式矩阵](parse-api.md)）
 - **输出产物：** Markdown、HTML、原始 HTML、链接、导出图片/附件、RAG 分块、Schema JSON、`DataGraph`（`graph.jsonl`、引用链、声明生命周期、冲突、`fact_clusters`、`?asOf=`）、`ContextPack`（`KnowledgeUnit`、`ContextDelta`、`provenanceManifest`）、`Resolve`（`ConclusionRecord`、`CounterSearchAudit`、`ResolveEvent`），并在不完整抓捕时返回结构化告警
-- **调用接口：** CLI · Firecrawl v1/v2 HTTP API · Jina Reader（`/r/`、`/s/`）· MCP（stdio / HTTP）· Python · Node.js / TypeScript · Rust crate · C ABI（Go、Java、Kotlin、C#、Ruby、PHP、Lua、Perl、Dart、Swift、Zig）· LangChain / LlamaIndex
-- **平台与部署：** 单二进制（`serve --role gateway`、`worker`、`standby`），Linux x86_64/aarch64（glibc ≥ 2.28 与 musl）、macOS arm64、Windows x86_64、Docker `ghcr.io/yolow92/pagesift:1.7.0`
-- **索引与版本：** 机器可读文档索引 [llms.txt](../llms.txt) · Apache-2.0 或[商业支持](COMMERCIAL.md) · **1.7.0**（[发行说明](releases/1.7.0.md)）
+- **调用接口：** CLI · Firecrawl v1/v2 HTTP API · Jina Reader（`/r/`、`/s/`）· MCP（stdio / HTTP）· Python · Node.js / TypeScript（`browserRemote` / `browserExecutable` / `browserEngine`）· Rust crate（`pagesift` 及 `pagesift-mesh` / `pagesift-compute` / `pagesift-runtime` 核心库）· C ABI（Go、Java、Kotlin、C#、Ruby、PHP、Lua、Perl、Dart、Swift、Zig）· LangChain / LlamaIndex
+- **平台与部署：** 单二进制（`serve --mode standalone|server --role standalone|all|gateway|worker|standby`）、异构感知 `NodeCapabilities` 调度（`<1 GiB` 边缘防护、70% 内存门控）与 [Docker Swarm 编排](../docker/docker-stack.yml)；预编译 CLI 与 C ABI 覆盖 Linux `x86_64`/`aarch64`（glibc ≥ 2.28）与 macOS `arm64`；预编译 `@pagesift/node` 覆盖 Linux `x86_64`/`aarch64`（glibc）、Linux `x86_64` musl、macOS `arm64` 与 Windows `x86_64` MSVC；Windows `x86_64` 与 Linux `musl` CLI 支持源码编译（`cargo install pagesift --locked`，`pagesift-cdp` 内置 Win32 Job Object 本地浏览器与远程 `ws://` CDP）；Docker `ghcr.io/yolow92/pagesift:1.8.0`（[部署指南](../docker/README.md)）
+- **索引与版本：** 机器可读文档索引 [llms.txt](../llms.txt) · Apache-2.0 或[商业支持](COMMERCIAL.md) · **1.8.0**（[发行说明](releases/1.8.0.md)）
 
 <!-- section: install -->
 ## 安装与快速开始
@@ -55,7 +55,7 @@
 | CLI | `cargo install pagesift --locked` | `pagesift scrape https://example.com` |
 | Python | `pip install pagesift` | `pagesift.scrape("https://example.com").markdown` |
 | Node.js | `npm install @pagesift/node` | `(await new Scraper().scrape("https://example.com")).markdown` |
-| 服务端 | `docker run -p 3002:3002 ghcr.io/yolow92/pagesift:1.7.0` | `curl localhost:3002/r/https://example.com` |
+| 服务端 | `docker run -p 3002:3002 ghcr.io/yolow92/pagesift:1.8.0` | `curl localhost:3002/r/https://example.com` |
 | MCP | — | `claude mcp add pagesift -- pagesift mcp` |
 
 <details>
@@ -94,7 +94,12 @@ with pagesift.Scraper(store_path="./data/store") as s:
 ```typescript
 import { Scraper } from '@pagesift/node'
 
-const scraper = new Scraper({ storePath: './data/store' })
+const scraper = new Scraper({
+  storePath: './data/store',
+  // 连接远程 CDP 端点（或改传 browserExecutable + browserEngine）
+  browserRemote: 'ws://127.0.0.1:9222',
+  browserEngine: 'chrome',
+})
 const page = await scraper.scrape('https://example.com', { formats: ['markdown', 'links'] })
 const pack = await scraper.context({ action: 'pack', sourceIds: ['docs'], query: 'rate limits', budgetTokens: 1024 })
 const verdict = await scraper.resolve({ action: 'check', sourceIds: ['docs'], answer: 'Plan Pro costs $99/yr.' })
@@ -104,7 +109,7 @@ console.log(page.markdown, pack.pack, verdict.conclusion?.state)
 **HTTP 服务（`Firecrawl v1/v2`、`Jina Reader`、`/v2/sources`、`/v2/graph`、`/v2/context`、`/v2/resolve`）与 MCP**
 
 ```bash
-docker run -d -p 3002:3002 -v pagesift-data:/data -e PAGESIFT_API_KEYS=sk-test ghcr.io/yolow92/pagesift:1.7.0
+docker run -d -p 3002:3002 -v pagesift-data:/data -e PAGESIFT_API_KEYS=sk-test ghcr.io/yolow92/pagesift:1.8.0
 
 curl -s localhost:3002/v2/scrape -H 'Authorization: Bearer sk-test' -H 'Content-Type: application/json' \
   -d '{"url":"https://example.com","formats":["markdown"]}'
@@ -130,45 +135,58 @@ MCP 提供 `pagesift_scrape`、`pagesift_batch_scrape`、`pagesift_crawl`、`pag
 
 | 架构平面 | 已实现能力 | 参考文档 |
 |---|---|---|
-| **接口与协议兼容** | 自托管 CLI、Firecrawl v1/v2 HTTP API（`/v2/scrape`、`/v2/crawl`、`/v2/parse`、`/v2/monitor`、`/v2/sources`、`/v2/graph`、`/v2/context`、`/v2/resolve`、`/v2/agent`、`/interact`）、Jina Reader（`/r/`、`/s/`）、MCP（stdio/HTTP）、Python、Node.js/TS、Rust 库、C ABI 绑定 | [parse-api.md](parse-api.md) · [context.md](context.md) · [resolve.md](resolve.md) · [mcp-service.md](mcp-service.md) |
-| **网络抓捕与安全策略** | HTTP 条件请求（`ETag`/`Last-Modified`）、SSRF 与 DNS 重绑定防护、`robots.txt` 与单站点限速、身份租约、内嵌 JSON（`__NEXT_DATA__`/`__NUXT_DATA__`/JSON-LD）直出合成、可选 CDP 浏览器池（`Lightpanda`/`moli`/Chrome）与 `/interact` 会话、按需启用的 `[itna]` 阻断分级恢复 | [interact.md](interact.md) · [http-sessions.md](http-sessions.md) · [bot.md](bot.md) |
-| **原生容器解析与 OCR** | 纯 Rust 写到容器字节流层面（`yolowhtml`、`yolowpdf`、`yolowdoc`、`yolowsyntax`、`yolowzstd`、`yolow64`），涵盖网页、Office/ODF、电子书、邮件、嵌套压缩包、SQLite/CSV、373 种代码语言（含 32+ 语言 AST 按函数/类切分）、WARC 读写与纯 Rust PP-OCRv6 / PP-FormulaNet（CPU/GPU） | [parse-api.md](parse-api.md) |
+| **接口与协议兼容** | 自托管 CLI、Firecrawl v1/v2 HTTP API（`/v2/scrape`、`/v2/crawl`、`/v2/parse`、`/v2/monitor`、`/v2/sources`、`/v2/graph`、`/v2/context`、`/v2/resolve`、`/v2/agent`、`/interact`）、Jina Reader（`/r/`、`/s/`）、MCP（stdio/HTTP）、Python、Node.js/TS（`browserRemote`、`browserExecutable`、`browserEngine`）、Rust 库、C ABI 绑定 | [parse-api.md](parse-api.md) · [context.md](context.md) · [resolve.md](resolve.md) · [mcp-service.md](mcp-service.md) |
+| **网络抓捕与安全策略** | HTTP 条件请求（`ETag`/`Last-Modified`）、SSRF 与 DNS 重绑定防护、`robots.txt` 与单站点限速、身份租约、内嵌 JSON 直出合成、本地或远程 CDP 浏览器（`Lightpanda`/`moli`/Chrome/Chromium/Edge，Windows 原生 Win32 Job Object 整树回收）与 `/interact` 会话、按需启用的 `[itna]` 阻断恢复 | [interact.md](interact.md) · [http-sessions.md](http-sessions.md) · [bot.md](bot.md) |
+| **原生容器解析与 OCR** | 与 6 个 YOLOW 原生组件全面对齐（`yolowhtml` + `yolowhtml-dom 0.2.0`、`yolowpdf` + `yolowpdf-ocr/gpu/infer 0.3.0`、`yolowdoc 0.2.1`、`yolowsyntax 0.2.1`、`yolowzstd 0.3.1`、`yolow64 0.5.2`），涵盖网页、Office/ODF、电子书、邮件、嵌套压缩包、SQLite/CSV、373 种代码语言（含 32+ 语言 AST 切分）、WARC 与 PP-OCRv6 / PP-FormulaNet（CPU/GPU） | [parse-api.md](parse-api.md) |
+| **资源治理与内存安全** | `pagesift-sys` 单一 `SmallCache` 全局分配器（`alloc.rs` `65/65` 条 `// SAFETY:` 不变式）；统一 `ExecutionBudget`、cgroup v1/v2 `CPUQuota` 线程上限（`CPUQuota=200%` 下 `NLWP <= 9`）、4 级滞回 `MemoryPressure`（PSI + BOCPD/Welford `RestTracker`）与 `Admission` `ComputePermit` / `GpuPermit` / `gpu_shadow_price`；在 42 个工作区 crate 中，17 个上层/核心库 crate（含 `pagesift-rustls` 及 `pagesift-mesh`/`pagesift-compute`/`pagesift-runtime`）维持 `#![forbid(unsafe_code)]`，16 个底层/热点 crate 采用 `#![deny(unsafe_code)]` + `#![deny(unsafe_op_in_unsafe_fn)]`，连同 `pagesift-cdp` 共 17 个 crate 启用 `#![deny(unsafe_op_in_unsafe_fn)]` | [architecture.md](architecture.md) |
 | **结构抽取与调研代理** | 保结构正文 Markdown（公式/代码/表格 `<caption>` 与 `hidden="until-found"`）、RAG `queryFilter` 与分块、带选择器记忆及 DOM 自修复的 Schema 抽取，以及基于归档证据交叉核验字段的 `/v2/agent` | [structured-extract.md](structured-extract.md) · [agent-api.md](agent-api.md) |
-| **持续 Loop 同步与监控** | 持久化 `pagesift sync` / `/v2/sources` 数据源（抗混叠周期检测、分层 Gamma-Poisson 收缩与预算 Lagrange 注水、Hub 协同更新前移、分模态耗时与标签影子价格、有上限的 `DirectBrowser` 恢复探针、贝叶斯惊异遗忘、租户隔离冷启动迁移与观测可靠性删失），以及 `/v2/monitor` 块级实质 diff 与 Webhook | [monitor.md](monitor.md) · [incremental-collection.md](incremental-collection.md) |
+| **持续 Loop 同步与监控** | 持久化 `pagesift sync` / `/v2/sources` 数据源（抗混叠周期检测、BOCPD + Shiryaev-Roberts 变点与突发体制切换及 `SyncAuxState` 水合、分层 Gamma-Poisson 收缩与 Lagrange 注水、Hub 协同前移、模态耗时与标签影子价格、`DirectBrowser` 探针、贝叶斯惊异遗忘、租户隔离迁移、可靠性删失），以及 `/v2/monitor` 块级 diff 与 Webhook | [monitor.md](monitor.md) · [incremental-collection.md](incremental-collection.md) |
 | **DataGraph 谱系与证据** | 跨页面、跨信源证据图谱（`graph.jsonl`、`graph_summary.json`、`/v2/graph/claims`、`/history`、`/conflicts`、`?asOf=`）：持久化文档引用、跳转/规范链/附件溯源、上下文单位与货币消歧、独立信源根 `OriginRelation` 与 `fact_clusters`、声明生命周期（`Active`、`Superseded`、`Withdrawn`、`Unverified`、`EvidenceDegraded`） | [architecture.md](architecture.md) |
-| **Context 知识与上下文编译** | 跨版本 `KnowledgeUnit` 逻辑身份与歧义追踪（`boundedUot`/`greedyDice`/`exactAnchorOnly`）、按依赖失效的原子 `ContextDelta` 与幂等消费位点、多策略词法/符号/双时间（`asOf` + `effectiveAt`）/谱系 `Search`、受预算与 `MustKeep` 约束的 `ContextPack`（`submodularClosure`/`boundedDpp`/`edgeSalience`）及 `provenanceManifest`、受门控覆盖率与 VOI/影子价格约束的 `Action` 及漂移防护在线 `Learn` | [context.md](context.md) |
-| **Resolve 证据核验与活态维护** | GC 免疫 `ns::RESOLVE` 持久化 `ConclusionRecord` 结论图谱、保上下文声明拆分与确定性七层 `Check`（实体隔离、双时间轴 `asOf`/`effectiveAt`、币种/计费周期/单位归约、句级极性与限定词保留、因果保守性、`originRoot` 镜像折叠、比较反例与同源勘误证伪）、带开放世界 `absence_is_not_proof` 审计的属性受控 `Counter` 反证、受权限与 VOI 门控的 `Gap` 补采、可选逐字引用约束的 `HybridAssisted` 裁决、Salsa 式早截断 `Live` 增量调和，以及仅采信 `HardEvidence` 的 PAV/CUSUM `Learn` | [resolve.md](resolve.md) |
+| **Context 知识与上下文编译** | 跨版本 `KnowledgeUnit` 逻辑身份与歧义追踪（`boundedUot`/`greedyDice`/`exactAnchorOnly`、SIMD MinHash 速写）、按依赖失效的原子 `ContextDelta` 与幂等位点、词法/符号/双时间（`asOf` + `effectiveAt`）/谱系 `Search`、受预算与 `MustKeep` 约束的 `ContextPack`（`submodularClosure`/`boundedDpp`/`edgeSalience`）及 `provenanceManifest`、VOI/影子价格 `Action` 与漂移防护 `Learn` | [context.md](context.md) |
+| **Resolve 证据核验与活态维护** | GC 免疫 `ns::RESOLVE` 持久化 `ConclusionRecord` 结论图谱、保上下文声明拆分与确定性七层 `Check`（实体隔离、双时间轴、币种/周期/单位归约、极性与限定词保留、因果保守性、`originRoot` 镜像折叠、比较反例与勘误证伪）、带 `absence_is_not_proof` 审计的 `Counter` 反证、受权限与 VOI 门控的 `Gap` 补采、可选 `HybridAssisted` 裁决、Salsa 式 `Live` 增量调和，以及 `HardEvidence` PAV/CUSUM `Learn` | [resolve.md](resolve.md) |
+| **自适应集群与 Docker 蜂群** | 显式 `--mode standalone\|server`（`PAGESIFT_MODE`）拆分开销为零的单机模式与基于 `NodeCapabilities`（`PSNC\x01`）+ `TaskResourceNeed` 的异构 `pagesift-cluster` 调度（`<1 GiB` 边缘节点保护、70% 可用内存门控、GPU/浏览器能力匹配），配合加密 `docker/docker-stack.yml` Docker Swarm 蜂群与独立 Compose 编排 | [docker/README.md](../docker/README.md) · [architecture.md](architecture.md) |
+| **Mesh / Compute / Runtime 核心库** | 基于 `pagesift-store` `ns=15`（`m`/`k`/`w` 前缀）构建的 `#![forbid(unsafe_code)]` 核心 Rust 库：`pagesift-mesh`（`Link`/`Match`/`Bundle`/`Memory`/`Events`/`Team`/`Trust`/`Learn`）、`pagesift-compute`（`Calc`/8 项 `Align`/`Update` DAG/隔离 `Scenario`/`Recipe`/`Run`）与 `pagesift-runtime`（`Task`/`Compile`/`ControlPlaneFence` `Route`/CAS `Live` 恢复/`Compose`）——已完成单元测试验证，CLI/HTTP/MCP 端点暴露与跨节点 HTTP `MeshTransport` 延后接入 | [architecture.md](architecture.md) |
 
 <!-- section: performance -->
 ## 性能摘要
 
 为让首页聚焦系统设计与主流程，完整对比表、测试机环境、竞品口径和局限说明均收在 [benchmarks.md](benchmarks.md)：
 
-- **时延表现（记录基准，单 worker，越低越好）：** PDF → Markdown `2.5–2.58 ms/页`（1,269 页）；HTML → Markdown `0.23–0.24 ms/页`（600 文档）；正文提取 `1.0 ms/页`（597 页）；Context `BoundedUot` 身份对齐 `63.9 µs`，`ContextPack` 编译 `67–225 µs`（`192`/`384` tokens 预算）；Resolve 确定性 `Check` `p50 96 µs` / `p99 161 µs`（`400` 次核验），`Live` 增量调和 `7,504 µs` 对比全量重验 `33,550 µs`（`60` 条持久化结论上加速 `4.47x`）。
-- **吞吐、质量与内存（记录基准）：** Office 进程内 `81.9–210.0 文件/s`（越高越好）；HTML → Markdown 平均 F1 `1.000`；WCXB F1 `0.866`；RAG 查询召回 `0.929`（越高越好）；Context `Search + Pack` 在 `1–16` 线程下达 `2,708.8–24,434.4 QPS`（RSS `25.9–28.8 MiB`）；Resolve `Check` 达 `9,448.4 QPS`（RSS `31.25 MiB`，`64` 例对抗样本误支持率 `0.0000`、支持精确率/召回率 `1.0000`，QPS/精确率/召回率越高、误支持率/RSS 越低越好）；不带浏览器各领域运行单 worker 峰值内存 `17–395 MB`。
-- **完整评分卡与发布评测：** [benchmarks.md](benchmarks.md) · [完整基准报告](../benchmarks/history/1.4/results/final/new/report.md) · [1.7.0 Resolve 评测记录](releases/1.7.0.md) · [1.6.0 Context 与 Loop 评测记录](releases/1.6.0.md)
+- **时延表现（1.4 / 1.6.0 / 1.7.0 已记录基准，单 worker，越低越好）：** PDF → Markdown `2.5–2.58 ms/页`（1,269 页）；HTML → Markdown `0.23–0.24 ms/页`（600 文档）；正文提取 `1.0 ms/页`（597 页）；Context `BoundedUot` 身份对齐 `63.9 µs`，`ContextPack` 编译 `67–225 µs`（`192`/`384` tokens 预算）；Resolve 确定性 `Check` `p50 96 µs` / `p99 161 µs`（`400` 次核验），`Live` 增量调和 `7,504 µs` 对比全量重验 `33,550 µs`（`60` 条持久化结论上加速 `4.47x`）。
+- **吞吐、质量与内存（1.4 / 1.6.0 / 1.7.0 已记录基准）：** Office 进程内 `81.9–210.0 文件/s`（越高越好）；HTML → Markdown 平均 F1 `1.000`；WCXB F1 `0.866`；RAG 查询召回 `0.929`（越高越好）；Context `Search + Pack` 在 `1–16` 线程下达 `2,708.8–24,434.4 QPS`（RSS `25.9–28.8 MiB`）；Resolve `Check` 达 `9,448.4 QPS`（RSS `31.25 MiB`，`64` 例对抗样本误支持率 `0.0000`、支持精确率/召回率 `1.0000`，QPS/精确率/召回率越高、误支持率/RSS 越低越好）；不带浏览器各领域运行单 worker 峰值内存 `17–395 MB`。
+- **完整评分卡与发布评测：** [benchmarks.md](benchmarks.md) · [完整基准报告](../benchmarks/history/1.4/results/final/new/report.md) · [1.8.0 发行说明](releases/1.8.0.md) · [1.7.0 Resolve 评测记录](releases/1.7.0.md) · [1.6.0 Context 与 Loop 评测记录](releases/1.6.0.md)
 
 <!-- section: architecture -->
 ## 系统架构与核心流程
 
-内核以单一编译型 Rust 二进制运行，解析、状态存储与调度后面不依赖任何托管解释器运行时。CPU 工作线、内存占用与浏览器标签共用一套 cgroup 感知准入控制；内部运行阈值只在在线统计检验达到显著水平（`δ = 0.05`）后才自适应调整。
+内核以单一编译型 Rust 二进制运行，解析、状态存储与调度后面不依赖任何托管解释器运行时。CPU 工作线、外部 YOLOW 并行任务、GPU OCR 与浏览器标签共用一套 cgroup 感知准入控制（`ExecutionBudget` 与 `MemoryPressure`）；内部运行阈值只在在线统计检验达到显著水平（`δ = 0.05`）后才自适应调整。
 
-### 请求抓捕与解析数据流
+### 分层架构与 YOLOW 六组件管道
 
-```mermaid
-flowchart LR
-    In["调用入口<br/>CLI · HTTP · MCP · SDK"]
-    Net["采集与渲染<br/>策略 · HTTP · CDP"]
-    Parse["原生解析器<br/>HTML · PDF · Office · OCR"]
-    Core["图谱与上下文<br/>DataGraph · ContextPack"]
-    Res["Resolve 核验<br/>Check · Counter · Live"]
-    Store[("只追加存储<br/>Sync · Context · Resolve")]
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/arch-pipeline-dark.svg" />
+  <img src="assets/arch-pipeline-light.svg" alt="PageSift 分层架构与 YOLOW 六组件管道" width="860" />
+</picture>
 
-    In --> Net --> Parse --> Core --> Res
-    Core <--> Store
-    Res <--> Store
-    Store -.->|Loop / Gap| Net
-```
+*架构图：[浅色 SVG](assets/arch-pipeline-light.svg) · [深色 SVG](assets/arch-pipeline-dark.svg)*
+
+### 统一自适应资源治理与内存安全
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/runtime-governance-dark.svg" />
+  <img src="assets/runtime-governance-light.svg" alt="统一 ExecutionBudget、MemoryPressure、Admission 与分层 unsafe 安全边界" width="860" />
+</picture>
+
+*治理图：[浅色 SVG](assets/runtime-governance-light.svg) · [深色 SVG](assets/runtime-governance-dark.svg)*
+
+### 集群角色与平台 CDP 拓扑矩阵
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/deploy-topology-dark.svg" />
+  <img src="assets/deploy-topology-light.svg" alt="PageSift 集群角色、本地/远程 CDP 与平台分发矩阵" width="860" />
+</picture>
+
+*拓扑图：[浅色 SVG](assets/deploy-topology-light.svg) · [深色 SVG](assets/deploy-topology-dark.svg)*
 
 ### 持续 Loop 闭环调度（`Observe → Learn → Decide → Execute → Verify`）
 
@@ -176,7 +194,7 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    Obs["观测调度<br/>周期检测 · 预算分配"]
+    Obs["观测调度<br/>周期与突发 · 预算分配"]
     Dec["模态决策<br/>304 · HTTP · CDP"]
     Exe["执行筛查<br/>抓取 · 异常删失"]
     Ver["核验提交<br/>声明 · Context · Resolve"]
@@ -184,7 +202,7 @@ flowchart LR
     Obs --> Dec --> Exe --> Ver --> Obs
 ```
 
-### 证据核验 `/v2/agent` 与单二进制多机拓扑
+### 证据核验 `/v2/agent` 闭环
 
 ```mermaid
 flowchart LR
@@ -198,26 +216,17 @@ flowchart LR
     end
 ```
 
-```mermaid
-flowchart LR
-    subgraph Fleet["多节点集群"]
-        C["客户端"] --> G["Gateway<br/>API · 任务"]
-        G -->|站点哈希| W1["Worker"]
-        G --> W2["Worker"]
-        G -.->|租约| S["Standby"]
-    end
-```
-
 ### 工作区 Crate 分层图
 
 | 架构层 | 包含 Crate |
 |---|---|
 | **接口入口与多语言绑定** | `pagesift`（CLI 与 Rust 库）、`pagesift-api`（HTTP 服务与契约类型）、`pagesift-mcp`（MCP stdio/HTTP）、`pagesift-py`、`pagesift-node`、`pagesift-ffi`（C ABI） |
 | **编排调度、决策与图谱** | `pagesift-engine`、`pagesift-plan`、`pagesift-hooks`、`pagesift-llm`、`pagesift-search`、`pagesift-graph` |
-| **网络传输、策略与浏览器** | `pagesift-net`、`pagesift-policy`、`pagesift-rustls`、`pagesift-cdp`、`pagesift-media`、`pagesift-itna` |
+| **网络传输、策略与浏览器** | `pagesift-net`、`pagesift-policy`、`pagesift-rustls`、`pagesift-cdp`（Unix + Win32 Job Object + 远程 CDP）、`pagesift-media`、`pagesift-itna` |
 | **网页结构解析与前沿调度** | `pagesift-html`（`yolowhtml-dom`）、`pagesift-content`（`yolowhtml`）、`pagesift-extract`、`pagesift-diff`、`pagesift-frontier` |
-| **原生文档与 OCR 引擎** | `pagesift-pdf`（`yolowpdf`）、`pagesift-office`（`yolowdoc`）、`pagesift-syntax`（`yolowsyntax`）、`pagesift-ocr`、`pagesift-infer`、`pagesift-gpu` |
-| **运行时、统计数学与持久化** | `pagesift-flow`（NUMA 工作池与 cgroup 准入）、`pagesift-stat`、`pagesift-base64`（`yolow64`）、`pagesift-compress`（`yolowzstd`）、`pagesift-sys`、`pagesift-store`、`pagesift-sink`、`pagesift-cluster` |
+| **原生文档与 OCR 引擎** | `pagesift-pdf`（`yolowpdf`）、`pagesift-office`（`yolowdoc`）、`pagesift-syntax`（`yolowsyntax`）、`pagesift-ocr`（`yolowpdf-ocr`）、`pagesift-infer`（`yolowpdf-infer`）、`pagesift-gpu`（`yolowpdf-gpu`） |
+| **运行时、统计数学与持久化** | `pagesift-flow`（NUMA 工作池、`Admission` 许可与 cgroup 准入）、`pagesift-stat`、`pagesift-base64`（`yolow64`）、`pagesift-compress`（`yolowzstd`）、`pagesift-sys`（`SmallCache`）、`pagesift-store`（`ns=14` 与 `ns=15` `r`/`m`/`k`/`w`）、`pagesift-sink`、`pagesift-cluster`（`--mode standalone\|server`、`NodeCapabilities` HRW） |
+| **Mesh/Compute/Runtime 核心库与测试** | `pagesift-mesh`、`pagesift-compute`、`pagesift-runtime`（已通过单测的 `#![forbid(unsafe_code)]` 核心 Rust 库；CLI/HTTP/MCP 端点接入延后）、`pagesift-testkit`、`pagesift-fuzz` |
 
 关于 cgroup 定容、统计检验基线（`δ = 0.05` 的 USL 并发拟合、生存分析超时、Thompson 采样）、增量交付检查点与字节范围媒体归档验证，请见 [完整架构文档](architecture.md)。
 
@@ -226,11 +235,11 @@ flowchart LR
 
 **适合**
 
-- 把网页、PDF、Office 套件、归档或代码库干净地送入智能体、RAG 管道或下游数据流程，且不愿外挂多套重型解释器运行时
+- 把网页、PDF、Office 套件、归档或代码库干净地送入智能体、RAG 管道或下游数据流程，且不愿外挂多套重型解释器运行时，同时需要统一的 cgroup 资源预算防护
 - 在固定 Token 预算下编译保表头、保否定/限定词、保单位、带有效时间与冲突对偶展示及机器可核验引用清单的 `ContextPack`
 - 将大模型回答与事实声明沉淀为持久化 `ConclusionRecord` 结论图谱，执行确定性七层证据核验、主动反证探针，并在信源变动时做增量 `Live` 复核
-- 自托管兼容 Firecrawl 与 Jina Reader 协议及共享 MCP 工具链的服务，免除按页 SaaS 计费
-- 长期跟踪变化信源：需要按成本代价触发浏览器、追踪引用谱系与发现跨源事实冲突
+- 自托管兼容 Firecrawl 与 Jina Reader 协议及共享 MCP 工具链的服务，或在 Linux、macOS 与 Windows 上通过本地或远程 `ws://` CDP 驱动 Node.js / CLI 管线
+- 长期跟踪变化信源：需要突发体制检测、按成本代价触发浏览器、追踪引用谱系与发现跨源事实冲突
 
 **这些情况选别的**
 
@@ -244,11 +253,11 @@ flowchart LR
 [Apache-2.0](../LICENSE)。如需专属技术支持、SLA 保障或企业级合作协议，请查阅[商业许可与支持](COMMERCIAL.md)或写信至 `licensing@pagesift.dev`。
 
 <!-- section: changelog -->
-## 1.7.0 新增
+## 1.8.0 新增
 
-PageSift 1.7.0 引入基于 `DataGraph`、`Loop` 与 `Context` 构建的证据驱动结论核验引擎 **Resolve**，全量打通 Rust（`Engine::resolve`）、HTTP（`/v2/resolve*` 及集群网关路由与单 Key 限流）、CLI（`pagesift resolve`）、MCP（`pagesift_resolve`）、C ABI（`pagesift_resolve`）、Python（`Scraper.resolve`/`aresolve`）与 Node.js（`Scraper.resolve`）：在 GC 免疫命名空间 `ns::RESOLVE` 内通过 `AtomicTx` 原子持久化带版本历史的 `ConclusionRecord` 图谱、单调 `ResolveEvent` 事件流及 `unitId` + `ScopeDependency` 双倒排索引；实现保上下文声明拆分与确定性七层 `Check`（实体隔离、双时间轴 `asOf`/`effectiveAt`、币种/计费周期/单位归约、句级极性与限定词保留、因果保守性、`originRoot` 镜像折叠及比较反例/同源勘误证伪）；提供带开放世界 `absence_is_not_proof` 审计的属性受控 `Counter` 主动反证、受显式 `allowNetworkAcquisition`/`allowedHosts` 权限与 Howard VOI 门控的 `Gap` 补采、可选逐字引用约束的 `HybridAssisted` LLM 裁决、Salsa 式早截断 `Live` 增量调和（`RelocatedOnly`/`Reconfirmed` 跳过、`ObservationLost` 不误证伪、范围扩张传播与 ABA 回退），以及仅采信 `HardEvidence` 硬反馈、带 CUSUM 漂移冻结与版本重置的 PAV 保序 `Learn` 校准。
+PageSift 1.8.0 升级至 **42 个 crate** 工作区：全面对齐全部 6 个更新后的原生 `yolow*` 组件（`yolow64 0.5.2`、`yolowzstd 0.3.1`、`yolowdoc 0.2.1`、`yolowhtml` + `yolowhtml-dom 0.2.0`、`yolowsyntax 0.2.1`、`yolowpdf` + `yolowpdf-ocr/gpu/infer 0.3.0`）并保持 `pagesift-sys`（`SmallCache`，`alloc.rs` `65/65` 条 `// SAFETY:` 不变式）为唯一全局分配器；通过 `pagesift-net::resources`（`ExecutionBudget`、4 级 `MemoryPressure`、PSI 与 BOCPD/Welford `RestTracker`）及 `pagesift-flow::Admission` 建立统一自适应资源治理与 cgroup `CPUQuota` 线程上限控制（`CPUQuota=200%` 下 `NLWP <= 9`）；落地分层内存安全模型（17 个 crate 维持 `#![forbid(unsafe_code)]`，16 个底层与热点 crate 采用 `#![deny(unsafe_code)]` + `#![deny(unsafe_op_in_unsafe_fn)]`，连同 `pagesift-cdp` 共 17 个 crate 启用 `#![deny(unsafe_op_in_unsafe_fn)]`）；深化 Loop（`SyncAuxState`、`BurstDetector` 与 `Sync -> Context -> Resolve` 联动）、`1.6 Context`（`yolowhtml 0.2.0` `has_body_meta()` 单次解析复用、`unit_uot_plan`、对称 `"ambiguous"` 谱系契约与 `AssetSpecStamp::check_compatible`）与 Resolve（`Live`）；新增 Node.js 远程 CDP（`browserRemote`、`browserExecutable`、`browserEngine`）与 `pagesift-cdp` Windows 浏览器发现、Win32 Job Object 整树回收及 `::/96` SSRF 加固；拆分 `--mode standalone|server`（`PAGESIFT_MODE`）并落地 `NodeCapabilities`/`TaskResourceNeed` 异构硬件调度（`<1 GiB` 边缘保护、70% 内存门控）与 `docker/docker-stack.yml` Docker Swarm 编排；并交付基于 `pagesift-store` `ns=15`（`m`/`k`/`w`）的单元测试通过核心 Rust 库 `pagesift-mesh`、`pagesift-compute` 与 `pagesift-runtime`（CLI/HTTP/MCP 端点接入与跨节点 HTTP `MeshTransport` 延后）。
 
-[发布说明](releases/1.7.0.md) · [1.6.3](releases/1.6.3.md) · [1.6.2](releases/1.6.2.md) · [1.6.1](releases/1.6.1.md) · [1.6.0](releases/1.6.0.md) · [1.5.6](releases/1.5.6.md) · [1.5.5](releases/1.5.5.md) · [全部版本](releases/) · [CHANGELOG](CHANGELOG.md)
+[发布说明](releases/1.8.0.md) · [1.7.0](releases/1.7.0.md) · [1.6.3](releases/1.6.3.md) · [1.6.2](releases/1.6.2.md) · [1.6.1](releases/1.6.1.md) · [1.6.0](releases/1.6.0.md) · [1.5.6](releases/1.5.6.md) · [1.5.5](releases/1.5.5.md) · [全部版本](releases/) · [CHANGELOG](CHANGELOG.md)
 
 ---
 
@@ -264,7 +273,7 @@ PageSift 1.7.0 引入基于 `DataGraph`、`Loop` 与 `Context` 构建的证据�
   author = {YOLOW92},
   year   = {2026},
   url    = {https://github.com/YOLOW92/pagesift},
-  note   = {Version 1.7.0}
+  note   = {Version 1.8.0}
 }
 ```
 

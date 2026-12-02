@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 480" width="860" height="480" role="img" aria-label="Deployment Modes, Cluster Roles &amp; Platform / CDP Matrix" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title>Deployment Modes, Cluster Roles &amp; Platform / CDP Matrix</title>
+<text x="0" y="22" fill="#0b0b0b" font-size="17" font-weight="600" text-anchor="start">Deployment Modes, Cluster Roles &amp; Platform / CDP Matrix</text>
+<text x="0" y="44" fill="#52514e" font-size="13" font-weight="400" text-anchor="start">Standalone vs adaptive server modes, NodeCapabilities HRW + Swarm, and 1.8.0 platform matrix.</text>
+<rect x="0" y="66" width="418" height="190" rx="6" fill="#2a78d6" stroke="#2a78d6" stroke-width="1.5" fill-opacity="0.05"/>
+<text x="14" y="86" fill="#2a78d6" font-size="11" font-weight="600" text-anchor="start">STANDALONE (--mode standalone)</text>
+<text x="404" y="86" fill="#52514e" font-size="11" font-weight="400" text-anchor="end">Default · Zero cluster overhead</text>
+<rect x="14" y="98" width="390" height="44" rx="5" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="24" y="116" fill="#0b0b0b" font-size="12" font-weight="600" text-anchor="start">pagesift serve --mode standalone</text>
+<text x="24" y="132" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">Docker: docker run -p 3002:3002 ghcr.io/yolow92/pagesift:1.8.0</text>
+<rect x="14" y="150" width="190" height="44" rx="5" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="24" y="168" fill="#0b0b0b" font-size="11.5" font-weight="600" text-anchor="start">LocalCoordinator</text>
+<text x="24" y="183" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">In-process queue, zero RPC</text>
+<rect x="214" y="150" width="190" height="44" rx="5" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="224" y="168" fill="#0b0b0b" font-size="11.5" font-weight="600" text-anchor="start">Shared Store &amp; Pool</text>
+<text x="224" y="183" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">Cache + jobs + DataGraph</text>
+<text x="14" y="218" fill="#52514e" font-size="11" font-weight="400" text-anchor="start">Interfaces: HTTP /v1 /v2 /r/, MCP daemon, CLI, local or remote CDP.</text>
+<text x="14" y="236" fill="#52514e" font-size="11" font-weight="400" text-anchor="start">Zero cluster listener, gossip, or standby fencing overhead.</text>
+<rect x="442" y="66" width="418" height="190" rx="6" fill="#1baf7a" stroke="#1baf7a" stroke-width="1.5" fill-opacity="0.05"/>
+<text x="456" y="84" fill="#1baf7a" font-size="11" font-weight="600" text-anchor="start">ADAPTIVE SERVER (--mode server)</text>
+<text x="456" y="98" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">pagesift-cluster + NodeCapabilities (PSNC) + Swarm</text>
+<rect x="456" y="108" width="186" height="58" rx="5" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="466" y="124" fill="#0b0b0b" font-size="11.5" font-weight="600" text-anchor="start">Gateway (--role gateway)</text>
+<text x="466" y="139" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">Ledger, HostMap (HRW),</text>
+<text x="466" y="153" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">HTTP API &amp; append Journal</text>
+<rect x="666" y="108" width="180" height="58" rx="5" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="676" y="124" fill="#0b0b0b" font-size="11.5" font-weight="600" text-anchor="start">Standby (--role standby)</text>
+<text x="676" y="139" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">Journal replay, Fence</text>
+<text x="676" y="153" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">(term+epoch) failover</text>
+<line x1="647" y1="137" x2="661" y2="137" stroke="#eda100" stroke-width="1.5"/>
+<polygon points="648,133 648,141 642,137" fill="#eda100"/>
+<polygon points="660,133 660,141 666,137" fill="#eda100"/>
+<line x1="549" y1="166" x2="549" y2="183" stroke="#1baf7a" stroke-width="1.5"/>
+<polygon points="545,182 553,182 549,188" fill="#1baf7a"/>
+<text x="560" y="180" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">HTTP/2 (h2c / TLS / mTLS) frames</text>
+<rect x="456" y="188" width="390" height="56" rx="5" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="466" y="204" fill="#0b0b0b" font-size="11.5" font-weight="600" text-anchor="start">Workers (--mode server --role worker, Docker Swarm)</text>
+<text x="466" y="219" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">Hardware-aware HRW (&lt;1 GiB edge guard, 70% RAM gate,</text>
+<text x="466" y="233" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">GPU/browser caps); docker-stack.yml encrypted overlay</text>
+<rect x="0" y="274" width="860" height="198" rx="6" fill="#eda100" stroke="#eda100" stroke-width="1.5" fill-opacity="0.04"/>
+<text x="14" y="294" fill="#eda100" font-size="11" font-weight="600" text-anchor="start">PLATFORM, ARTIFACT &amp; CDP SUPPORT MATRIX (1.8.0 RELEASE WORKFLOW)</text>
+<text x="846" y="294" fill="#52514e" font-size="11" font-weight="400" text-anchor="end">Verified against .github/workflows/release.yml</text>
+<line x1="14" y1="306" x2="846" y2="306" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="14" y="323" fill="#0b0b0b" font-size="11.5" font-weight="600" text-anchor="start">Distribution Target</text>
+<text x="230" y="323" fill="#0b0b0b" font-size="11.5" font-weight="600" text-anchor="start">Prebuilt / Supported Scope</text>
+<text x="565" y="323" fill="#0b0b0b" font-size="11.5" font-weight="600" text-anchor="start">Notes &amp; Browser / CDP Support</text>
+<line x1="14" y1="331" x2="846" y2="331" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="14" y="352" fill="#0b0b0b" font-size="11" font-weight="600" text-anchor="start">CLI &amp; C FFI (GitHub Release)</text>
+<text x="230" y="352" fill="#52514e" font-size="11" font-weight="400" text-anchor="start">Linux x86_64/aarch64 gnu (&gt;= 2.28), macOS arm64</text>
+<text x="565" y="352" fill="#52514e" font-size="11" font-weight="400" text-anchor="start">Windows/musl CLI via cargo install --locked</text>
+<line x1="14" y1="362" x2="846" y2="362" stroke="#e4e3df" stroke-width="0.8"/>
+<text x="14" y="384" fill="#0b0b0b" font-size="11" font-weight="600" text-anchor="start">@pagesift/node (npm)</text>
+<text x="230" y="384" fill="#52514e" font-size="11" font-weight="400" text-anchor="start">Linux x64/arm64 gnu, macOS arm64, musl, Win x64</text>
+<text x="565" y="384" fill="#52514e" font-size="11" font-weight="400" text-anchor="start">browserRemote / browserExecutable / Engine</text>
+<line x1="14" y1="394" x2="846" y2="394" stroke="#e4e3df" stroke-width="0.8"/>
+<text x="14" y="416" fill="#0b0b0b" font-size="11" font-weight="600" text-anchor="start">Python (pagesift wheel)</text>
+<text x="230" y="416" fill="#52514e" font-size="11" font-weight="400" text-anchor="start">Linux x86_64/aarch64 manylinux_2_28, macOS arm64</text>
+<text x="565" y="416" fill="#52514e" font-size="11" font-weight="400" text-anchor="start">Source sdist available for other targets</text>
+<line x1="14" y1="426" x2="846" y2="426" stroke="#e4e3df" stroke-width="0.8"/>
+<text x="14" y="448" fill="#0b0b0b" font-size="11" font-weight="600" text-anchor="start">Windows CDP (pagesift-cdp)</text>
+<text x="230" y="448" fill="#52514e" font-size="11" font-weight="400" text-anchor="start">Chrome / Edge / Chromium / Playwright discovery</text>
+<text x="565" y="448" fill="#52514e" font-size="11" font-weight="400" text-anchor="start">CREATE_NO_WINDOW + Win32 Job Object tree</text>
+</svg>

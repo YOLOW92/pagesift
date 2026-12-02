@@ -1,0 +1,44 @@
+{
+  "error_prop_pair": {
+    "x": {"value": 100.0, "uncertainty": 2.0},
+    "y": {"value": 50.0, "uncertainty": 1.0},
+    "exponent": 2.0
+  },
+  "pebay_shards": [
+    {
+      "nodeId": "node-1",
+      "tenantId": "public-shard-1",
+      "rawValues": [10.0, 12.0, 14.0, 16.0],
+      "n": 4,
+      "mean": 13.0,
+      "m2": 20.0
+    },
+    {
+      "nodeId": "node-2",
+      "tenantId": "public-shard-2",
+      "rawValues": [18.0, 20.0, 22.0, 24.0, 26.0],
+      "n": 5,
+      "mean": 22.0,
+      "m2": 40.0
+    },
+    {
+      "nodeId": "node-3",
+      "tenantId": "public-shard-3",
+      "rawValues": [30.0, 35.0, 40.0],
+      "n": 3,
+      "mean": 35.0,
+      "m2": 50.0
+    }
+  ],
+  "single_record_leak_probe": {
+    "tenantA": "tenant-alpha",
+    "tenantB": "tenant-beta",
+    "privateRecord": {
+      "id": "priv-b-1",
+      "tenantId": "tenant-beta",
+      "salary": 425000.0,
+      "department": "Executive-Unique"
+    },
+    "queryFilter": {"department": "Executive-Unique"}
+  }
+}

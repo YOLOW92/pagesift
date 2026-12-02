@@ -357,6 +357,11 @@ pub fn compile_context_pack(
 }
 
 fn format_header_suffix(u: &pagesift_graph::context::KnowledgeUnit) -> String {
+    let lineage_note = if u.lineage.ambiguous {
+        " | lineage:ambiguous"
+    } else {
+        ""
+    };
     let validity_note = match (
         u.temporal.as_ref().and_then(|t| t.valid_from.as_deref()),
         u.temporal.as_ref().and_then(|t| t.valid_until.as_deref()),
@@ -372,7 +377,7 @@ fn format_header_suffix(u: &pagesift_graph::context::KnowledgeUnit) -> String {
         format!(" | path:{}", u.location.heading_path.join(" > "))
     };
     format!(
-        "| unit:{} | doc:{} | status:{}{validity_note}{heading_str}]",
+        "| unit:{} | doc:{} | status:{}{lineage_note}{validity_note}{heading_str}]",
         u.unit_id,
         u.location.doc_id,
         u.status.tag()

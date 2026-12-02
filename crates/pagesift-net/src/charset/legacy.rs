@@ -66,7 +66,7 @@ pub fn detect_utf7(bytes: &[u8]) -> bool {
         return false;
     }
     // 所有字节必须在 ASCII 范围内
-    if bytes.iter().any(|&b| b >= 0x80) {
+    if !crate::simd::is_ascii(bytes) {
         return false;
     }
     // 1. 检查明确的 UTF-7 BOM

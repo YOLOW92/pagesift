@@ -3,16 +3,19 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::Duration;
 
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::mpsc;
 
-pub(crate) use crate::endpoint::resolve_endpoint;
 use crate::error::{Error, Result};
+#[allow(unused_imports)]
+pub(crate) use crate::launch_common::{
+    FORBIDDEN_ARGS, LaunchSpec, PORT, USER_DATA_DIR, WsWaitOutcome, build_launch_args, check_args,
+    default_args, find_ws_url, forward_lines, free_port, json_version_ws_url,
+    playwright_browsers_with, wait_for_ws_url,
+};
 
 const PATH_NAMES: &[&str] = &[
     "chromium",
@@ -80,24 +83,6 @@ fn command_dirs(path: Option<std::ffi::OsString>, home: Option<&Path>) -> Vec<Pa
 /// Playwright 下载的浏览器（`npx playwright install`，做 Agent 的机器上很常见）：
 /// `$PLAYWRIGHT_BROWSERS_PATH` 或默认缓存目录里各版本的 Chromium，新版本在前。
 fn playwright_browsers(cache: &Path) -> Vec<PathBuf> {
-    // 版本目录名形如 chromium-1243、chromium_headless_shell-1243
-    let version = |name: &str| {
-        name.rsplit('-')
-            .next()
-            .and_then(|v| v.parse::<u32>().ok())
-            .unwrap_or(0)
-    };
-    let mut versions: Vec<(u32, PathBuf)> = std::fs::read_dir(cache)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| {
-            let name = e.file_name().into_string().ok()?;
-            name.starts_with("chromium")
-                .then(|| (version(&name), e.path()))
-        })
-        .collect();
-    versions.sort_by_key(|v| std::cmp::Reverse(v.0));
     const EXECUTABLES: &[&str] = &[
         "chrome-headless-shell",
         "headless_shell",
@@ -105,21 +90,7 @@ fn playwright_browsers(cache: &Path) -> Vec<PathBuf> {
         "Chromium.app/Contents/MacOS/Chromium",
         "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
     ];
-    versions
-        .into_iter()
-        .flat_map(|(_, dir)| {
-            let mut subdirs: Vec<PathBuf> = std::fs::read_dir(&dir)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .map(|e| e.path())
-                .collect();
-            subdirs.sort();
-            subdirs
-        })
-        .flat_map(|sub| EXECUTABLES.iter().map(move |n| sub.join(n)))
-        .filter(|p| is_executable(p))
-        .collect()
+    playwright_browsers_with(cache, EXECUTABLES, is_executable)
 }
 
 fn playwright_cache(home: Option<&Path>) -> Option<PathBuf> {
@@ -163,6 +134,18 @@ fn is_executable(p: &Path) -> bool {
         .unwrap_or(false)
 }
 
+pub(crate) fn executable_exists(path: &Path) -> bool {
+    let has_sep = path.components().count() > 1 || path.as_os_str().to_string_lossy().contains('/');
+    if has_sep {
+        is_executable(path)
+    } else {
+        is_executable(path)
+            || path
+                .to_str()
+                .is_some_and(|name| !name.is_empty() && find_command(&[name]).is_some())
+    }
+}
+
 pub(crate) fn ensure_not_root() -> Result<()> {
     if nix::unistd::geteuid().is_root() {
         return Err(Error::RunningAsRoot);
@@ -174,76 +157,6 @@ pub(crate) fn ensure_not_root() -> Result<()> {
 /// 用它把“装没装引擎”和“被启动策略拒绝”区分开。
 pub fn running_as_root() -> bool {
     nix::unistd::geteuid().is_root()
-}
-
-/// 关闭沙箱、关闭同源策略、伪装 UA、把调试端口暴露到外网的参数一律拒绝。
-const FORBIDDEN_ARGS: &[&str] = &[
-    "no-sandbox",
-    "disable-setuid-sandbox",
-    "disable-gpu-sandbox",
-    "disable-seccomp-filter-sandbox",
-    "disable-namespace-sandbox",
-    "no-zygote-sandbox",
-    "disable-web-security",
-    "user-agent",
-    "remote-debugging-address",
-];
-
-pub(crate) fn check_args(args: &[String]) -> Result<()> {
-    for arg in args {
-        let key = arg
-            .trim_start_matches('-')
-            .split('=')
-            .next()
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        if FORBIDDEN_ARGS.contains(&key.as_str()) {
-            return Err(Error::ForbiddenArgument(arg.clone()));
-        }
-    }
-    Ok(())
-}
-
-pub(crate) const USER_DATA_DIR: &str = "{user_data_dir}";
-/// 参数里的 `{port}` 会换成启动前挑好的空闲端口。命令行和 Chrome 不同的浏览器（Lightpanda、
-/// obscura、moli）用它指定 CDP 端口，启动后从标准的 `/json/version` 读调试地址。
-pub(crate) const PORT: &str = "{port}";
-
-fn default_args() -> Vec<String> {
-    [
-        "--headless=new",
-        "--remote-debugging-port=0",
-        "--user-data-dir={user_data_dir}",
-        "--no-first-run",
-        "--no-default-browser-check",
-        "--disable-background-networking",
-        "--disable-component-update",
-        "--disable-sync",
-        "--disable-extensions",
-        "--disable-default-apps",
-        "--disable-breakpad",
-        "--disable-crash-reporter",
-        "--disable-background-timer-throttling",
-        "--disable-renderer-backgrounding",
-        "--disable-backgrounding-occluded-windows",
-        "--disable-features=Translate,MediaRouter,OptimizationHints",
-        "--password-store=basic",
-        "--use-mock-keychain",
-        "--mute-audio",
-        "--hide-scrollbars",
-    ]
-    .iter()
-    .map(|s| s.to_string())
-    .collect()
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct LaunchSpec {
-    pub executable: PathBuf,
-    /// 替换默认参数（给 obscura、moli 这类命令行不同的浏览器用）。
-    pub args_override: Option<Vec<String>>,
-    pub extra_args: Vec<String>,
-    pub timeout: Duration,
 }
 
 /// 一个浏览器子进程。它在自己的进程组里，清理时整组 SIGKILL。
@@ -260,29 +173,19 @@ impl BrowserProcess {
         ensure_not_root()?;
         // 上一个进程被强杀时留下的浏览器，先收掉
         crate::sweep::sweep_once();
-        let mut args = spec.args_override.clone().unwrap_or_else(default_args);
-        args.extend(spec.extra_args.iter().cloned());
-        check_args(&args)?;
+        let needs_port = spec
+            .args_override
+            .iter()
+            .flatten()
+            .chain(spec.extra_args.iter())
+            .any(|a| a.contains(PORT));
 
         let profile = tempfile::Builder::new()
             .prefix(crate::sweep::PREFIX)
             .tempdir()?;
         let dir = profile.path().to_string_lossy().into_owned();
-        let port = if args.iter().any(|a| a.contains(PORT)) {
-            Some(free_port()?)
-        } else {
-            None
-        };
-        let args: Vec<String> = args
-            .iter()
-            .map(|a| {
-                let a = a.replace(USER_DATA_DIR, &dir);
-                match port {
-                    Some(p) => a.replace(PORT, &p.to_string()),
-                    None => a,
-                }
-            })
-            .collect();
+        let port = if needs_port { Some(free_port()?) } else { None };
+        let args = build_launch_args(spec, &dir, port)?;
 
         // Chrome 每次启动都会在 TMPDIR 里建临时目录，正常退出时才删；被强杀的话就留在 /tmp。
         // 指到配置目录里面，跟配置目录一起清掉，长期运行的服务 /tmp 不会越积越多。
@@ -290,10 +193,6 @@ impl BrowserProcess {
         std::fs::create_dir(&tmp)?;
         let mut cmd = Command::new(&spec.executable);
         cmd.env("TMPDIR", &tmp).args(&args);
-        // Chrome 需要一个初始页；自定义参数的浏览器（Lightpanda 等）不认这个参数
-        if spec.args_override.is_none() {
-            cmd.arg("about:blank");
-        }
         cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -321,50 +220,9 @@ impl BrowserProcess {
             _profile: profile,
         };
 
-        let mut tail: Vec<String> = Vec::new();
-        let mut sandbox_line: Option<String> = None;
-        let found = tokio::time::timeout(spec.timeout, async {
-            // 指定了端口的浏览器：轮询 /json/version，和读输出同时进行，哪个先拿到地址用哪个
-            let probe = async {
-                let Some(port) = port else {
-                    return std::future::pending::<Option<String>>().await;
-                };
-                loop {
-                    if let Some(url) = json_version_ws_url(port).await {
-                        return Some(url);
-                    }
-                    tokio::time::sleep(Duration::from_millis(30)).await;
-                }
-            };
-            tokio::pin!(probe);
-            loop {
-                let line = tokio::select! {
-                    url = &mut probe => return url,
-                    line = lines.recv() => line,
-                };
-                let Some(line) = line else { break };
-                if let Some(url) = find_ws_url(&line) {
-                    return Some(url);
-                }
-                if sandbox_line.is_none() && line.to_ascii_lowercase().contains("sandbox") {
-                    sandbox_line = Some(line.clone());
-                }
-                if tail.len() == 8 {
-                    tail.remove(0);
-                }
-                tail.push(line);
-            }
-            None
-        })
-        .await;
-        // 读完输出（进程退出）也可能是因为浏览器把日志写进了文件；端口模式再给探测一次机会
-        let found = match (found, port) {
-            (Ok(None), Some(p)) => Ok(json_version_ws_url(p).await),
-            (f, _) => f,
-        };
-        match found {
-            Ok(Some(url)) => process.ws_url = url,
-            Ok(None) => {
+        match wait_for_ws_url(spec.timeout, port, &mut lines).await {
+            WsWaitOutcome::Found(url) => process.ws_url = url,
+            WsWaitOutcome::Exited { tail, sandbox_line } => {
                 process.shutdown().await;
                 if let Some(line) = sandbox_line {
                     return Err(Error::Launch(format!(
@@ -380,7 +238,7 @@ impl BrowserProcess {
                     tail.join(" | ")
                 )));
             }
-            Err(_) => {
+            WsWaitOutcome::TimedOut => {
                 process.shutdown().await;
                 return Err(Error::Launch(
                     "timed out waiting for the DevTools endpoint".into(),
@@ -428,68 +286,6 @@ impl Drop for BrowserProcess {
         // 来不及 await 时的兜底；主进程由 tokio 的孤儿回收负责 wait。
         self.kill_group();
     }
-}
-
-fn forward_lines<R: AsyncRead + Unpin + Send + 'static>(r: R, tx: mpsc::UnboundedSender<String>) {
-    tokio::spawn(async move {
-        let mut lines = BufReader::new(r).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
-            if tx.send(line).is_err() {
-                break;
-            }
-        }
-    });
-}
-
-/// 挑一个本机空闲端口（绑定 0 端口再放开）。
-fn free_port() -> Result<u16> {
-    let l = std::net::TcpListener::bind("127.0.0.1:0")?;
-    Ok(l.local_addr()?.port())
-}
-
-/// 从 CDP 标准的 `/json/version` 读浏览器级 WebSocket 地址；服务还没起来时返回 `None`。
-async fn json_version_ws_url(port: u16) -> Option<String> {
-    let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port))
-        .await
-        .ok()?;
-    let req = format!(
-        "GET /json/version HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
-    );
-    s.write_all(req.as_bytes()).await.ok()?;
-    // 有的实现回完不关连接：读到完整的头和 Content-Length 那么长的正文就停
-    let mut buf = Vec::new();
-    let body = tokio::time::timeout(Duration::from_secs(2), async {
-        let mut chunk = [0u8; 4096];
-        loop {
-            let n = s.read(&mut chunk).await.ok()?;
-            buf.extend_from_slice(&chunk[..n]);
-            if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                let head = String::from_utf8_lossy(&buf[..end]).to_ascii_lowercase();
-                let len = head
-                    .lines()
-                    .find_map(|l| l.strip_prefix("content-length:"))
-                    .and_then(|v| v.trim().parse::<usize>().ok());
-                let body = &buf[end + 4..];
-                if n == 0 || len.is_some_and(|l| body.len() >= l) {
-                    return Some(body.to_vec());
-                }
-            } else if n == 0 {
-                return None;
-            }
-        }
-    })
-    .await
-    .ok()??;
-    let v: serde_json::Value = serde_json::from_slice(&body).ok()?;
-    let url = v.get("webSocketDebuggerUrl")?.as_str()?;
-    // 有的实现写 localhost；统一连回 127.0.0.1，免得解析成 ::1 连不上
-    Some(url.replacen("ws://localhost:", "ws://127.0.0.1:", 1))
-}
-
-fn find_ws_url(line: &str) -> Option<String> {
-    let start = line.find("ws://")?;
-    let url = line[start..].split_whitespace().next()?;
-    Some(url.to_owned())
 }
 
 #[cfg(test)]

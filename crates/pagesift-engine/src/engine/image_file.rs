@@ -27,13 +27,53 @@ impl Scraper {
             .fetcher()
             .acquire_stage(pagesift_net::NetworkStage::Parse)
             .await;
+        let budget = pagesift_net::resources::active_budget();
+        let pressure = pagesift_net::resources::memory_pressure();
+        let (gpu_permit, compute_permit, effective_gpu_cap) = if budget.gpu_vram_cap_bytes == 0 {
+            let compute = self
+                .render_stats
+                .compute_permit(budget.effective_cpu_threads(pressure), &budget)
+                .await;
+            (None, Some(compute), 0usize)
+        } else if let Some(gpu) = self
+            .render_stats
+            .gpu_permit(pdf::DEFAULT_OCR_VRAM_ESTIMATE_BYTES, &budget)
+            .await
+        {
+            let compute = self.render_stats.compute_permit(1, &budget).await;
+            (Some(gpu), Some(compute), budget.gpu_vram_cap_bytes)
+        } else {
+            let compute = self
+                .render_stats
+                .compute_permit(budget.effective_cpu_threads(pressure), &budget)
+                .await;
+            (None, Some(compute), 0usize)
+        };
         let t = Instant::now();
         let engine = ocr.clone();
         let result = cpu_task(move || {
-            ocr.prepare(deadline)?;
-            let image = pagesift_pdf::decode_image_file(&bytes, MAX_IMAGE_PIXELS)?;
+            let _gpu_permit = gpu_permit;
+            let _compute_permit = compute_permit;
+            let eff_deadline = pdf::clamp_deadline(deadline, budget.deadline_ms);
+            let deadline_ms = pdf::effective_deadline_ms(deadline, budget.deadline_ms);
+            let budgeted_ocr =
+                pagesift_pdf::BudgetedOcr::new(ocr, eff_deadline, effective_gpu_cap == 0);
+            use pagesift_pdf::PageOcr as _;
+            budgeted_ocr.prepare(eff_deadline)?;
+            let pdf_budget = pagesift_pdf::PdfBudget {
+                max_cpu_threads: if pagesift_flow::Pool::in_worker() {
+                    1
+                } else {
+                    budget.effective_cpu_threads(pressure)
+                },
+                memory_cap_bytes: budget.memory_cap_bytes,
+                gpu_vram_cap_bytes: effective_gpu_cap,
+                deadline_ms,
+            };
+            let image =
+                pagesift_pdf::decode_image_file_with_budget(&bytes, MAX_IMAGE_PIXELS, &pdf_budget)?;
             drop(bytes);
-            ocr.recognize(image.width, image.height, &image.pixels, deadline)
+            budgeted_ocr.recognize(image.width, image.height, &image.pixels, eff_deadline)
         })
         .await?;
         let output = match result {
@@ -50,6 +90,9 @@ impl Scraper {
         };
         p.timings.insert("ocr".into(), ms(t.elapsed()));
         if let Some(reason) = &output.fallback {
+            if pdf::is_oom_fallback(reason) {
+                self.render_stats.note_gpu_stats(1);
+            }
             p.warnings.push(format!("ocr_fallback: {reason}"));
         }
         if let Some(reason) = &output.partial_error {

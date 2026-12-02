@@ -28,7 +28,7 @@ use tokio::sync::oneshot;
 use tokio_rustls::rustls::ServerConfig;
 
 use super::PageRunner;
-use super::task::{class_of, decode_outcome, encode_task, nonce_of, site_of};
+use super::task::{class_of, decode_outcome, encode_task, nonce_of, resource_need_of, site_of};
 use crate::Scraper;
 
 type Waiting = HashMap<u64, oneshot::Sender<Vec<u8>>>;
@@ -194,8 +194,9 @@ impl Dispatch {
             timeout: opts
                 .timeout
                 .map_or(self.default_timeout, Duration::from_millis),
-            // 工人按自己的准入决定什么时候拉取，任务本身不声明资源需要量
+            // 工人按自己的准入决定什么时候拉取；异构硬件约束由 `resource_need` 表达
             need: Resources::default(),
+            resource_need: resource_need_of(kind, url, opts),
             body: encode_task(nonce, kind, url, opts, mode),
         };
         let id = self

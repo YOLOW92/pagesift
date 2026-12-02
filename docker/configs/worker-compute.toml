@@ -1,0 +1,28 @@
+# PageSift 高算力 / 浏览器工作节点（Worker Compute）配置模板
+
+[cache]
+enabled = true
+max_mb = 1024
+
+[browser]
+max_browsers = 4
+max_tabs_per_browser = 8
+min_available_memory_mb = 512
+
+[gpu]
+mode = "off"
+
+[ocr]
+enabled = true
+quality = "fast"
+
+[cluster]
+role = "worker"
+id = "worker-compute"
+token = { env = "PAGESIFT_CLUSTER_TOKEN" }
+gateways = ["gateway:7700"]
+h2c = true
+# 跨公网接入请注释 h2c = true 并配置 TLS：
+# [cluster.tls]
+# ca = "/etc/pagesift/certs/ca.pem"
+# server_name = "gateway"

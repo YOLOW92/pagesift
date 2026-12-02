@@ -1,0 +1,121 @@
+{
+  "crossLingualPair": {
+    "left": {
+      "nodeId": "node-tech",
+      "localEntityId": "ent-zh-aapl",
+      "name": "苹果公司",
+      "language": "zh",
+      "aliases": [
+        "苹果",
+        "Apple"
+      ],
+      "identifiers": {
+        "ticker": "AAPL"
+      },
+      "evidenceSpan": "苹果公司第三季度营收达到 949 亿美元"
+    },
+    "right": {
+      "nodeId": "node-fin",
+      "localEntityId": "ent-en-aapl",
+      "name": "Apple Inc. (AAPL)",
+      "language": "en",
+      "aliases": [
+        "Apple Inc.",
+        "AAPL"
+      ],
+      "identifiers": {
+        "ticker": "AAPL",
+        "cik": "0000320193"
+      },
+      "evidenceSpan": "Apple Inc. (AAPL) reported Q3 revenue of $94.9 billion"
+    },
+    "expectedRelation": "equivalent"
+  },
+  "granularityUnits": {
+    "chapterUnit": {
+      "nodeId": "node-fin",
+      "unitId": "u-ch3-full",
+      "title": "Chapter 3: Segment Revenue & Services",
+      "charRange": [
+        0,
+        1200
+      ],
+      "text": "Chapter 3 covers Americas, Europe, Greater China, Japan, Rest of Asia Pacific, and Services gross margin."
+    },
+    "containedSectionUnit": {
+      "nodeId": "node-tech",
+      "unitId": "u-sec3-1",
+      "title": "Section 3.1: Americas & Europe",
+      "charRange": [
+        0,
+        500
+      ],
+      "text": "Section 3.1 covers Americas and Europe revenue trends.",
+      "expectedRelationToChapter": "contains"
+    },
+    "overlappingSectionUnit": {
+      "nodeId": "node-tech",
+      "unitId": "u-sec3-overlap",
+      "title": "Section 3.2 + Appendix Margin Notes",
+      "charRange": [
+        850,
+        1450
+      ],
+      "text": "Covers Services gross margin and Q4 outlook beyond Chapter 3 end.",
+      "expectedRelationToChapter": "partialOverlap"
+    }
+  },
+  "temporalEvolution": {
+    "t1": "2024-06-01T00:00:00Z",
+    "t2": "2026-01-01T00:00:00Z",
+    "entityAtT1": {
+      "entityId": "ent-alpha-t1",
+      "name": "Alpha Corp",
+      "validFrom": "2022-01-01T00:00:00Z",
+      "validTo": "2025-12-31T23:59:59Z",
+      "revenue2024": 120.0
+    },
+    "entityAtT2": {
+      "entityId": "ent-beta-t2",
+      "name": "Beta Systems",
+      "validFrom": "2026-01-01T00:00:00Z",
+      "previousEntityId": "ent-alpha-t1",
+      "changeType": "rename_and_spinout",
+      "revenue2026": 145.0
+    }
+  },
+  "unmergeCandidate": {
+    "left": {
+      "nodeId": "node-fin",
+      "localEntityId": "ent-nova-bio",
+      "name": "Nova Therapeutics Inc.",
+      "unitId": "u-nova-bio-1",
+      "evidenceSpans": [
+        {
+          "docId": "d-nova-bio",
+          "span": [
+            0,
+            48
+          ],
+          "text": "Nova Therapeutics phase-3 oncology trial"
+        }
+      ]
+    },
+    "right": {
+      "nodeId": "node-tech",
+      "localEntityId": "ent-nova-semi",
+      "name": "Nova Photonics Corp.",
+      "unitId": "u-nova-semi-1",
+      "evidenceSpans": [
+        {
+          "docId": "d-nova-semi",
+          "span": [
+            0,
+            44
+          ],
+          "text": "Nova Photonics silicon laser foundry"
+        }
+      ]
+    }
+  }
+}

@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use pagesift_stat::Delta;
 
+use crate::capabilities::NodeCapabilities;
 use crate::clock::ms;
 use crate::hrw::HostMap;
 use crate::journal::Record;
@@ -83,6 +84,7 @@ pub(crate) struct Shard {
     /// 等新负责人下次拿到租约时一并带走的礼貌状态。
     handoffs: HashMap<SiteKey, SiteState>,
     pub(crate) map: Arc<HostMap>,
+    pub(crate) caps: Arc<HashMap<WorkerId, NodeCapabilities>>,
     pub(crate) local: bool,
     /// 本分片分配过的最大序号（任务编号的高位）。
     pub(crate) next_seq: u64,
@@ -93,12 +95,30 @@ pub(crate) struct Shard {
 }
 
 impl Shard {
-    pub(crate) fn new(local: bool, map: Arc<HostMap>) -> Self {
+    pub(crate) fn new(
+        local: bool,
+        map: Arc<HostMap>,
+        caps: Arc<HashMap<WorkerId, NodeCapabilities>>,
+    ) -> Self {
         Self {
             local,
             map,
+            caps,
             ..Self::default()
         }
+    }
+
+    fn task_owner(&self, work: &Task) -> Owner {
+        Self::owner_for(&self.map, self.local, &self.caps, work)
+    }
+
+    fn owner_for(
+        map: &HostMap,
+        local: bool,
+        caps: &HashMap<WorkerId, NodeCapabilities>,
+        work: &Task,
+    ) -> Owner {
+        map.owner_for(work.site, local, &work.resource_need, caps)
     }
 
     /// 放进站点队列（`front` 放队头）。排队计数由调用方维护。
@@ -107,10 +127,11 @@ impl Shard {
             return;
         };
         let (site, acct) = (e.work.site, e.acct.clone());
-        let owner = self.map.owner_of(site, self.local);
+        let owner = self.task_owner(&e.work);
         let q = self.sites.entry((site, acct.clone())).or_default();
-        if q.is_empty() {
-            self.ready.entry((owner, acct)).or_default().push_back(site);
+        let rq = self.ready.entry((owner, acct)).or_default();
+        if !rq.contains(&site) {
+            rq.push_back(site);
         }
         if front {
             q.push_front(id);
@@ -231,18 +252,45 @@ impl Shard {
                 }
                 q.pop_front();
             }
-            let Some(&id) = q.front() else {
-                self.sites.remove(&skey);
-                continue;
-            };
-            if !fits(&self.entries[&id].work.need, free) {
-                ready.push_back(site);
-                continue;
-            }
-            q.pop_front();
             if q.is_empty() {
                 self.sites.remove(&skey);
-            } else {
+                continue;
+            }
+            let mut chosen = None;
+            let mut has_for_owner = false;
+            for (idx, tid) in q.iter().enumerate() {
+                let Some(e) = self.entries.get(tid) else {
+                    continue;
+                };
+                if !matches!(e.st, St::Queued) {
+                    continue;
+                }
+                if Self::owner_for(&self.map, self.local, &self.caps, &e.work) != *owner {
+                    continue;
+                }
+                has_for_owner = true;
+                if fits(&e.work.need, free) {
+                    chosen = Some(idx);
+                    break;
+                }
+            }
+            let Some(idx) = chosen else {
+                if has_for_owner {
+                    ready.push_back(site);
+                }
+                continue;
+            };
+            let id = q.remove(idx).expect("checked index");
+            let more_for_owner = q.iter().any(|tid| {
+                self.entries.get(tid).is_some_and(|e| {
+                    matches!(e.st, St::Queued)
+                        && Self::owner_for(&self.map, self.local, &self.caps, &e.work) == *owner
+                })
+            });
+            if q.is_empty() {
+                self.sites.remove(&skey);
+            }
+            if more_for_owner {
                 ready.push_back(site);
             }
             found = Some(id);
@@ -479,10 +527,12 @@ impl Shard {
     pub(crate) fn set_map(
         &mut self,
         map: Arc<HostMap>,
+        caps: Arc<HashMap<WorkerId, NodeCapabilities>>,
         now: u64,
         wait_for: &dyn Fn(&WorkerId) -> Duration,
     ) {
         let old = std::mem::replace(&mut self.map, map);
+        self.caps = caps;
         let mut sites: Vec<SiteKey> = self
             .sites
             .keys()
@@ -503,8 +553,22 @@ impl Shard {
         keys.sort_unstable();
         let mut ready: HashMap<(Owner, Acct), VecDeque<SiteKey>> = HashMap::new();
         for (site, acct) in keys {
-            let owner = self.map.owner_of(site, self.local);
-            ready.entry((owner, acct)).or_default().push_back(site);
+            let Some(q) = self.sites.get(&(site, acct.clone())) else {
+                continue;
+            };
+            for tid in q {
+                let Some(e) = self.entries.get(tid) else {
+                    continue;
+                };
+                if !matches!(e.st, St::Queued) {
+                    continue;
+                }
+                let owner = Self::owner_for(&self.map, self.local, &self.caps, &e.work);
+                let rq = ready.entry((owner, acct.clone())).or_default();
+                if !rq.contains(&site) {
+                    rq.push_back(site);
+                }
+            }
         }
         self.ready = ready;
     }
@@ -586,5 +650,177 @@ impl Shard {
 
     pub(crate) fn pause_until(&self, site: SiteKey) -> Option<u64> {
         self.paused.get(&site).copied()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::capabilities::{RuntimeMode, TaskResourceNeed, WorkloadClass};
+
+    fn task(site: u64, need: TaskResourceNeed) -> Task {
+        Task {
+            site: SiteKey(site),
+            class: 1,
+            timeout: Duration::from_secs(30),
+            need: Resources::default(),
+            resource_need: need,
+            body: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn mixed_site_queue_does_not_starve_light_or_browser_tasks() {
+        let edge = WorkerId::new("edge-1");
+        let compute = WorkerId::new("compute-1");
+        let map = Arc::new(HostMap::new(
+            1,
+            [(edge.clone(), 1.0), (compute.clone(), 4.0)],
+        ));
+        let mut caps = HashMap::new();
+        caps.insert(
+            edge.clone(),
+            NodeCapabilities {
+                node_id: "edge-1".into(),
+                mode: RuntimeMode::Server,
+                vcpus: 1,
+                total_ram_mb: 768,
+                avail_ram_mb: 512,
+                has_local_browser: false,
+                ..Default::default()
+            },
+        );
+        caps.insert(
+            compute.clone(),
+            NodeCapabilities {
+                node_id: "compute-1".into(),
+                mode: RuntimeMode::Server,
+                vcpus: 16,
+                total_ram_mb: 16384,
+                avail_ram_mb: 12288,
+                has_local_browser: true,
+                ..Default::default()
+            },
+        );
+        let mut shard = Shard::new(false, map, Arc::new(caps));
+
+        let browser_need = TaskResourceNeed {
+            min_ram_mb: 768,
+            requires_browser: true,
+            workload_class: WorkloadClass::BrowserRender,
+            ..Default::default()
+        };
+        let light_need = TaskResourceNeed {
+            min_ram_mb: 64,
+            workload_class: WorkloadClass::LightEdge,
+            ..Default::default()
+        };
+
+        // Pick a site where LightEdge maps to edge (find one deterministically)
+        let site = (1..1000u64)
+            .find(|&s| {
+                shard
+                    .map
+                    .owner_for(SiteKey(s), false, &light_need, &shard.caps)
+                    == Owner::Worker(edge.clone())
+            })
+            .expect("some site maps LightEdge to edge");
+
+        // Enqueue BrowserRender first, then LightEdge on the SAME site!
+        shard.apply(
+            &Record::Submit {
+                id: TaskId(1),
+                task: task(site, browser_need),
+                account: None,
+            },
+            0,
+            Duration::ZERO,
+        );
+        shard.apply(
+            &Record::Submit {
+                id: TaskId(2),
+                task: task(site, light_need),
+                account: None,
+            },
+            0,
+            Duration::ZERO,
+        );
+
+        // Edge worker can pick TaskId(2) right past TaskId(1), while compute picks TaskId(1)
+        let picked_edge = shard.pick(
+            &Owner::Worker(edge.clone()),
+            &None,
+            &Resources::default(),
+            0,
+        );
+        assert_eq!(picked_edge, Some(TaskId(2)));
+        let picked_compute = shard.pick(
+            &Owner::Worker(compute.clone()),
+            &None,
+            &Resources::default(),
+            0,
+        );
+        assert_eq!(picked_compute, Some(TaskId(1)));
+    }
+
+    #[test]
+    fn unassigned_task_is_routed_when_capable_worker_joins() {
+        let edge = WorkerId::new("edge-1");
+        let compute = WorkerId::new("compute-1");
+        let map1 = Arc::new(HostMap::new(1, [(edge.clone(), 1.0)]));
+        let mut caps1 = HashMap::new();
+        caps1.insert(
+            edge.clone(),
+            NodeCapabilities {
+                node_id: "edge-1".into(),
+                total_ram_mb: 768,
+                avail_ram_mb: 512,
+                has_local_browser: false,
+                ..Default::default()
+            },
+        );
+        let mut shard = Shard::new(false, map1, Arc::new(caps1.clone()));
+        let browser_need = TaskResourceNeed {
+            min_ram_mb: 768,
+            requires_browser: true,
+            workload_class: WorkloadClass::BrowserRender,
+            ..Default::default()
+        };
+        shard.apply(
+            &Record::Submit {
+                id: TaskId(10),
+                task: task(42, browser_need),
+                account: None,
+            },
+            0,
+            Duration::ZERO,
+        );
+        assert_eq!(
+            shard.pick(
+                &Owner::Worker(edge.clone()),
+                &None,
+                &Resources::default(),
+                0
+            ),
+            None
+        );
+
+        // Capable compute worker joins
+        let map2 = Arc::new(HostMap::new(2, [(edge, 1.0), (compute.clone(), 8.0)]));
+        caps1.insert(
+            compute.clone(),
+            NodeCapabilities {
+                node_id: "compute-1".into(),
+                total_ram_mb: 16384,
+                avail_ram_mb: 12288,
+                has_local_browser: true,
+                ..Default::default()
+            },
+        );
+        shard.set_map(map2, Arc::new(caps1), 100, &|_| Duration::ZERO);
+        assert_eq!(
+            shard.pick(&Owner::Worker(compute), &None, &Resources::default(), 100),
+            Some(TaskId(10))
+        );
     }
 }

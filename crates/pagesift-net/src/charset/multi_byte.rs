@@ -60,27 +60,17 @@ pub fn detect_bomless_multibyte(bytes: &[u8]) -> Option<MultiByteEncoding> {
     }
     let sample_len = bytes.len().min(1024);
     let sample = &bytes[..sample_len];
+    let prof = crate::simd::scan_multibyte_profile(sample);
 
     // 1. 检查 UTF-32 模式（每 4 字节块中至少有连续高位零字节）
     let chunks = sample.len() / 4;
     if chunks >= 4 {
-        let mut le32 = 0;
-        let mut be32 = 0;
-        for i in 0..chunks {
-            let b0 = sample[i * 4];
-            let b1 = sample[i * 4 + 1];
-            let b2 = sample[i * 4 + 2];
-            let b3 = sample[i * 4 + 3];
-            if b2 == 0 && b3 == 0 && (b0 != 0 || b1 != 0) {
-                le32 += 1;
-            } else if b0 == 0 && b1 == 0 && (b2 != 0 || b3 != 0) {
-                be32 += 1;
-            }
-        }
-        if le32 * 10 >= chunks * 7 {
+        // [策略] 至少 70%（7/10）的四字节块呈 UTF-32 高位零特征
+        if prof.le32 * 10 >= chunks * 7 {
             return Some(MultiByteEncoding::Utf32Le);
         }
-        if be32 * 10 >= chunks * 7 {
+        // [策略] 至少 70%（7/10）的四字节块呈 UTF-32 高位零特征
+        if prof.be32 * 10 >= chunks * 7 {
             return Some(MultiByteEncoding::Utf32Be);
         }
     }
@@ -91,52 +81,31 @@ pub fn detect_bomless_multibyte(bytes: &[u8]) -> Option<MultiByteEncoding> {
         return None;
     }
 
-    let mut even_zeros = 0;
-    let mut odd_zeros = 0;
-    let mut even_non_zeros = 0;
-    let mut odd_non_zeros = 0;
-
-    for i in 0..pairs {
-        let b0 = sample[i * 2];
-        let b1 = sample[i * 2 + 1];
-        if b0 == 0 {
-            even_zeros += 1;
-        } else {
-            even_non_zeros += 1;
-        }
-        if b1 == 0 {
-            odd_zeros += 1;
-        } else {
-            odd_non_zeros += 1;
-        }
-    }
-
     // UTF-16LE: b1 (高位) 绝大多数是 0 (针对 ASCII/Latin)，b0 是有效内容
-    if odd_zeros * 10 >= pairs * 6 && even_non_zeros * 10 >= pairs * 6 && even_zeros < pairs / 4 {
+    // [策略] 至少 60%（6/10）高位零且低位非零、低位零占比低于 1/4
+    if prof.odd_zeros * 10 >= pairs * 6
+        && prof.even_non_zeros * 10 >= pairs * 6
+        && prof.even_zeros < pairs / 4
+    {
         return Some(MultiByteEncoding::Utf16Le);
     }
 
     // UTF-16BE: b0 (高位) 绝大多数是 0，b1 是有效内容
-    if even_zeros * 10 >= pairs * 6 && odd_non_zeros * 10 >= pairs * 6 && odd_zeros < pairs / 4 {
+    // [策略] 至少 60%（6/10）高位零且低位非零、低位零占比低于 1/4
+    if prof.even_zeros * 10 >= pairs * 6
+        && prof.odd_non_zeros * 10 >= pairs * 6
+        && prof.odd_zeros < pairs / 4
+    {
         return Some(MultiByteEncoding::Utf16Be);
     }
 
     // 3. 检查基于空白符与分隔符的 UTF-16 跨语言模式（适用于非拉丁语系，如阿语、希腊语、泰语、中文）
-    let mut le_delims = 0;
-    let mut be_delims = 0;
-    for i in 0..pairs {
-        let b0 = sample[i * 2];
-        let b1 = sample[i * 2 + 1];
-        if matches!(b0, 0x20 | 0x0A | 0x0D | 0x09) && b1 == 0x00 {
-            le_delims += 1;
-        } else if b0 == 0x00 && matches!(b1, 0x20 | 0x0A | 0x0D | 0x09) {
-            be_delims += 1;
-        }
-    }
-    if le_delims >= 3 && be_delims == 0 {
+    // [策略] 至少 3 个同向空白分隔符且无反向分隔符
+    if prof.le_delims >= 3 && prof.be_delims == 0 {
         return Some(MultiByteEncoding::Utf16Le);
     }
-    if be_delims >= 3 && le_delims == 0 {
+    // [策略] 至少 3 个同向空白分隔符且无反向分隔符
+    if prof.be_delims >= 3 && prof.le_delims == 0 {
         return Some(MultiByteEncoding::Utf16Be);
     }
 

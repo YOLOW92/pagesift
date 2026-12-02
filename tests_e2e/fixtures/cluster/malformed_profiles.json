@@ -1,0 +1,131 @@
+{
+  "schema_version": "1.0",
+  "cases": [
+    {
+      "case_id": "zero_vcpus",
+      "reason": "vcpus must be >= 1",
+      "profile": {
+        "node_id": "bad-vcpu",
+        "mode": "Server",
+        "vcpus": 0,
+        "isa_flags": [
+          "AVX2"
+        ],
+        "total_ram_mb": 4096,
+        "avail_ram_mb": 2048,
+        "swap_mb": 0,
+        "disk_avail_mb": 10240,
+        "gpu": null,
+        "has_local_browser": false,
+        "has_docker": false,
+        "region": "local",
+        "rtt_ms_estimate": 5
+      }
+    },
+    {
+      "case_id": "negative_avail_ram",
+      "reason": "avail_ram_mb must be >= 0",
+      "profile": {
+        "node_id": "bad-neg-ram",
+        "mode": "Server",
+        "vcpus": 2,
+        "isa_flags": [
+          "AVX2"
+        ],
+        "total_ram_mb": 4096,
+        "avail_ram_mb": -512,
+        "swap_mb": 0,
+        "disk_avail_mb": 10240,
+        "gpu": null,
+        "has_local_browser": false,
+        "has_docker": false,
+        "region": "local",
+        "rtt_ms_estimate": 5
+      }
+    },
+    {
+      "case_id": "avail_exceeds_total",
+      "reason": "avail_ram_mb cannot exceed total_ram_mb",
+      "profile": {
+        "node_id": "bad-gt-ram",
+        "mode": "Server",
+        "vcpus": 2,
+        "isa_flags": [
+          "AVX2"
+        ],
+        "total_ram_mb": 1024,
+        "avail_ram_mb": 2048,
+        "swap_mb": 0,
+        "disk_avail_mb": 10240,
+        "gpu": null,
+        "has_local_browser": false,
+        "has_docker": false,
+        "region": "local",
+        "rtt_ms_estimate": 5
+      }
+    },
+    {
+      "case_id": "zero_total_ram",
+      "reason": "total_ram_mb must be > 0",
+      "profile": {
+        "node_id": "bad-zero-ram",
+        "mode": "Server",
+        "vcpus": 2,
+        "isa_flags": [
+          "AVX2"
+        ],
+        "total_ram_mb": 0,
+        "avail_ram_mb": 0,
+        "swap_mb": 0,
+        "disk_avail_mb": 10240,
+        "gpu": null,
+        "has_local_browser": false,
+        "has_docker": false,
+        "region": "local",
+        "rtt_ms_estimate": 5
+      }
+    },
+    {
+      "case_id": "empty_node_id",
+      "reason": "node_id must be non-empty",
+      "profile": {
+        "node_id": "",
+        "mode": "Server",
+        "vcpus": 2,
+        "isa_flags": [
+          "AVX2"
+        ],
+        "total_ram_mb": 4096,
+        "avail_ram_mb": 2048,
+        "swap_mb": 0,
+        "disk_avail_mb": 10240,
+        "gpu": null,
+        "has_local_browser": false,
+        "has_docker": false,
+        "region": "local",
+        "rtt_ms_estimate": 5
+      }
+    },
+    {
+      "case_id": "negative_rtt",
+      "reason": "rtt_ms_estimate must be >= 0",
+      "profile": {
+        "node_id": "bad-rtt",
+        "mode": "Server",
+        "vcpus": 2,
+        "isa_flags": [
+          "AVX2"
+        ],
+        "total_ram_mb": 4096,
+        "avail_ram_mb": 2048,
+        "swap_mb": 0,
+        "disk_avail_mb": 10240,
+        "gpu": null,
+        "has_local_browser": false,
+        "has_docker": false,
+        "region": "local",
+        "rtt_ms_estimate": -1
+      }
+    }
+  ]
+}

@@ -24,8 +24,7 @@
 //! 空闲时不调 `malloc_trim`：实测并发 1 时每个请求后都会全池空闲，trim 把堆页还给系统，
 //! 下一个请求再缺页，单请求延迟中位数慢 8%。什么时候还内存由内存预算决定（`pagesift_net::resources`）。
 
-use std::cell::Cell;
-use std::collections::VecDeque;
+use std::cell::{Cell, UnsafeCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -35,7 +34,14 @@ use std::time::{Duration, Instant};
 use pagesift_stat::Delta;
 use pagesift_stat::window::WindowMean;
 
-type Job = Box<dyn FnOnce() + Send + 'static>;
+use crate::ring::{BoundedRing, InlineJob};
+
+// [协议] 每 64 个工人共用 1 个 AtomicU64 睡眠位图字
+const BITS_PER_WORD: usize = 64;
+// [策略] 单工人无锁环形缓冲最小容量 8 槽
+const RING_MIN_CAP: usize = 8;
+// [策略] 单工人无锁环形缓冲最大容量 64 槽
+const RING_MAX_CAP: usize = 64;
 
 /// 任务在工人上 panic 了。工人本身照常继续。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,15 +55,95 @@ impl std::fmt::Display for Panicked {
 
 impl std::error::Error for Panicked {}
 
+struct WorkerWindow(UnsafeCell<WindowMean>);
+
+// SAFETY: WorkerWindow::with_mut 仅在对应的工人线程（ME == me）内独占调用；Pool::drop 先 join 全部工人线程。
+#[allow(unsafe_code)]
+unsafe impl Sync for WorkerWindow {}
+
+impl WorkerWindow {
+    fn new() -> Self {
+        Self(UnsafeCell::new(WindowMean::default()))
+    }
+
+    #[allow(unsafe_code)]
+    unsafe fn with_mut<R>(&self, f: impl FnOnce(&mut WindowMean) -> R) -> R {
+        // SAFETY: 调用方保证当前线程即是拥有该 Slot 的唯一工人线程，不存在并发写或读。
+        f(unsafe { &mut *self.0.get() })
+    }
+}
+
+/// 动态在途名额闸门：支持按执行预算与内存压力动态收缩/恢复并发上限。
+struct Gate {
+    active: AtomicUsize,
+    limit: AtomicUsize,
+    notify: tokio::sync::Notify,
+}
+
+struct GatePermit {
+    gate: Arc<Gate>,
+}
+
+impl Drop for GatePermit {
+    fn drop(&mut self) {
+        self.gate.active.fetch_sub(1, Ordering::AcqRel);
+        self.gate.notify.notify_one();
+    }
+}
+
+impl Gate {
+    fn new(limit: usize) -> Arc<Self> {
+        Arc::new(Self {
+            active: AtomicUsize::new(0),
+            limit: AtomicUsize::new(limit.max(1)),
+            notify: tokio::sync::Notify::new(),
+        })
+    }
+
+    fn try_acquire(self: &Arc<Self>) -> Option<GatePermit> {
+        let mut cur = self.active.load(Ordering::Acquire);
+        loop {
+            let lim = self.limit.load(Ordering::Acquire).max(1);
+            if cur >= lim {
+                return None;
+            }
+            match self.active.compare_exchange_weak(
+                cur,
+                cur + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => {
+                    return Some(GatePermit {
+                        gate: Arc::clone(self),
+                    });
+                }
+                Err(obs) => cur = obs,
+            }
+        }
+    }
+
+    async fn acquire(self: &Arc<Self>) -> GatePermit {
+        loop {
+            let notified = self.notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if let Some(permit) = self.try_acquire() {
+                return permit;
+            }
+            notified.await;
+        }
+    }
+}
+
 /// 一个工人的状态，按缓存行对齐，避免相邻工人互相失效。
 /// [协议] 128 字节：x86 相邻行预取成对取 64 字节行、Apple M 系列行宽 128（同 crossbeam `CachePadded`）
 #[repr(align(128))]
 struct Slot {
-    queue: Mutex<VecDeque<Job>>,
-    sleeping: AtomicBool,
+    queue: BoundedRing<InlineJob>,
     thread: OnceLock<Thread>,
     /// 本工人执行的任务的派发延迟（入队到开始执行）：当前窗口（只有本工人写）和最近发布的窗口均值（纳秒，0 = 还没有）。
-    window: Mutex<WindowMean>,
+    window: WorkerWindow,
     dispatch_ns: AtomicU64,
     /// 偷任务的顺序：同节点的工人在前，其余节点在后。
     steal: Vec<usize>,
@@ -75,8 +161,12 @@ thread_local! {
 
 struct Shared {
     slots: Vec<Slot>,
-    /// 在跑加排队的名额（见模块说明）。
-    permits: Arc<tokio::sync::Semaphore>,
+    /// 工人睡眠位图（每 64 个工人占 1 个 AtomicU64），替代 O(N) 唤醒扫描。
+    sleep_mask: Box<[Padded<AtomicU64>]>,
+    /// 在跑加排队的动态名额闸门（见模块说明）。
+    gate: Arc<Gate>,
+    /// 手动设置的有效工人数（0 表示跟随全局 ExecutionBudget）。
+    manual_workers: AtomicUsize,
     /// 已入队、还没被取走的任务数。
     pending: Padded<AtomicUsize>,
     shutdown: AtomicBool,
@@ -84,15 +174,15 @@ struct Shared {
 }
 
 impl Shared {
-    fn take(&self, me: usize) -> Option<Job> {
-        if let Some(job) = lock(&self.slots[me].queue).pop_front() {
+    fn take(&self, me: usize) -> Option<InlineJob> {
+        if let Some(job) = self.slots[me].queue.try_pop() {
             return Some(job);
         }
-        // 从队尾偷，减少和队主抢同一端；同节点的在前
+        // 同节点的工人在前，先偷本地再跨节点
         self.slots[me]
             .steal
             .iter()
-            .find_map(|&v| lock(&self.slots[v].queue).pop_back())
+            .find_map(|&v| self.slots[v].queue.try_pop())
     }
 
     fn worker(&self, me: usize, pin: Option<(PinFn, CpuSet)>) {
@@ -102,36 +192,55 @@ impl Shared {
         let slot = &self.slots[me];
         ME.with(|c| c.set(me));
         let _ = slot.thread.set(std::thread::current());
+        let word = me / BITS_PER_WORD;
+        let bit = 1u64 << (me % BITS_PER_WORD);
         loop {
             if let Some(job) = self.take(me) {
                 self.pending.0.fetch_sub(1, Ordering::AcqRel);
-                job();
+                job.run();
                 continue;
             }
-            // 先声明要睡，再看一眼有没有活；提交方先加 pending 再看谁在睡。两边都用 SeqCst，
-            // 至少有一方看到对方（Dekker 式握手），不会漏掉唤醒；`unpark` 先到时 `park` 立即返回。
-            slot.sleeping.store(true, Ordering::SeqCst);
+            // Dekker 式 SeqCst 握手：先置位睡眠位图，再检查 pending 与 shutdown
+            self.sleep_mask[word].0.fetch_or(bit, Ordering::SeqCst);
             let idle = self.pending.0.load(Ordering::SeqCst) == 0;
             if idle && !self.shutdown.load(Ordering::SeqCst) {
                 std::thread::park();
             }
-            slot.sleeping.store(false, Ordering::SeqCst);
+            self.sleep_mask[word].0.fetch_and(!bit, Ordering::SeqCst);
             if idle && self.shutdown.load(Ordering::SeqCst) {
                 return;
             }
         }
     }
 
-    /// 唤醒一个在睡的工人：先看任务所在队列的主人，再按编号往后找。
+    /// 位图唤醒一个在睡的工人：优先唤醒目标槽位 `at` 所属工人，再按字/位就近旋转查找。
     fn wake_one(&self, at: usize) {
-        let n = self.slots.len();
-        for d in 0..n {
-            let slot = &self.slots[(at + d) % n];
-            if slot.sleeping.load(Ordering::SeqCst) {
-                if let Some(t) = slot.thread.get() {
-                    t.unpark();
+        let words = self.sleep_mask.len();
+        let start_word = at / BITS_PER_WORD;
+        let start_bit = at % BITS_PER_WORD;
+        for w_off in 0..words {
+            let w = (start_word + w_off) % words;
+            let mut mask = self.sleep_mask[w].0.load(Ordering::SeqCst);
+            while mask != 0 {
+                let rotated = if w_off == 0 && start_bit > 0 {
+                    mask.rotate_right(start_bit as u32)
+                } else {
+                    mask
+                };
+                let mut bit_idx = rotated.trailing_zeros() as usize;
+                if w_off == 0 && start_bit > 0 {
+                    bit_idx = (bit_idx + start_bit) % BITS_PER_WORD;
                 }
-                return;
+                let bit_mask = 1u64 << bit_idx;
+                let prev = self.sleep_mask[w].0.fetch_and(!bit_mask, Ordering::SeqCst);
+                let worker_idx = w * BITS_PER_WORD + bit_idx;
+                if (prev & bit_mask) != 0 && worker_idx < self.slots.len() {
+                    if let Some(t) = self.slots[worker_idx].thread.get() {
+                        t.unpark();
+                    }
+                    return;
+                }
+                mask = prev & !bit_mask;
             }
         }
     }
@@ -212,20 +321,26 @@ impl Pool {
             near.extend(far);
             near
         };
+        let ring_cap = (n * 2).clamp(RING_MIN_CAP, RING_MAX_CAP);
+        let words = n.div_ceil(BITS_PER_WORD);
         let shared = Arc::new(Shared {
             slots: (0..n)
                 .map(|i| Slot {
-                    queue: Mutex::new(VecDeque::new()),
-                    sleeping: AtomicBool::new(false),
+                    queue: BoundedRing::new(ring_cap),
                     thread: OnceLock::new(),
-                    window: Mutex::new(WindowMean::default()),
+                    window: WorkerWindow::new(),
                     dispatch_ns: AtomicU64::new(0),
                     steal: steal_order(i),
                 })
                 .collect(),
+            sleep_mask: (0..words)
+                .map(|_| Padded(AtomicU64::new(0)))
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
             // [推导] 每个工人一个在跑、一个排队：工人做完手上的立刻有下一个，不空等异步一侧补货；
             // 再多排只是把等待从异步任务挪进队列，不增加吞吐
-            permits: Arc::new(tokio::sync::Semaphore::new(n * 2)),
+            gate: Gate::new(n * 2),
+            manual_workers: AtomicUsize::new(0),
             pending: Padded(AtomicUsize::new(0)),
             shutdown: AtomicBool::new(false),
             next: Padded(AtomicUsize::new(0)),
@@ -246,13 +361,50 @@ impl Pool {
         })
     }
 
+    /// 当前线程是否正在本工人池的工作线程内执行。
+    pub fn in_worker() -> bool {
+        ME.with(|c| c.get() != usize::MAX)
+    }
+
     pub fn workers(&self) -> usize {
         self.shared.slots.len()
     }
 
+    /// 当前活跃占用（在跑加排队）的闸门名额数。
+    pub fn active(&self) -> usize {
+        self.shared.gate.active.load(Ordering::Acquire)
+    }
+
+    /// 协同执行预算、内存压力与手动限额后的有效并行工人数。
+    pub fn effective_workers(&self) -> usize {
+        let max_w = self.workers();
+        let manual = self.shared.manual_workers.load(Ordering::Acquire);
+        let budget_w = pagesift_net::resources::effective_cpu_threads(max_w);
+        if manual > 0 {
+            manual.min(budget_w).clamp(1, max_w)
+        } else {
+            budget_w.clamp(1, max_w)
+        }
+    }
+
+    /// 动态调整工人池允许的有效并行度（例如有外部 YOLOW 线程池占核时收缩）。
+    pub fn set_effective_workers(&self, workers: usize) {
+        let clamped = workers.clamp(1, self.workers());
+        self.shared.manual_workers.store(clamped, Ordering::Release);
+        self.sync_gate_limit();
+    }
+
+    fn sync_gate_limit(&self) {
+        let target = self.effective_workers() * 2;
+        let prev = self.shared.gate.limit.swap(target, Ordering::AcqRel);
+        if target > prev {
+            self.shared.gate.notify.notify_waiters();
+        }
+    }
+
     /// 在跑加排队的任务数上限。
     pub fn capacity(&self) -> usize {
-        self.workers() * 2
+        self.effective_workers() * 2
     }
 
     /// 已入队、还没开始执行的任务数。
@@ -272,7 +424,7 @@ impl Pool {
         (n > 0).then(|| Duration::from_nanos(ns / n * 2))
     }
 
-    fn submit(&self, key: Option<u64>, job: Job) {
+    fn submit_inline<F: FnOnce() + Send + 'static>(&self, key: Option<u64>, f: F) {
         let shared = &self.shared;
         let n = shared.slots.len();
         let at = match key {
@@ -280,21 +432,33 @@ impl Pool {
             None => shared.next.0.fetch_add(1, Ordering::Relaxed) % n,
         };
         let queued = Instant::now();
-        let stats = shared.clone();
-        let job: Job = Box::new(move || {
-            // 记在实际执行它的工人名下：只有这个线程写，没有争用
+        let stats = Arc::clone(shared);
+        let mut job = InlineJob::new(move || {
             if let Some(s) = stats.slots.get(ME.with(Cell::get)) {
                 let waited = queued.elapsed().as_nanos() as f64;
-                if let Some(mean) = lock(&s.window).push(waited, Delta::default()) {
+                // SAFETY: s.window 仅由本工人线程（ME == me）独占读写。
+                #[allow(unsafe_code)]
+                let mean = unsafe { s.window.with_mut(|w| w.push(waited, Delta::default())) };
+                if let Some(mean) = mean {
                     s.dispatch_ns.store((mean as u64).max(1), Ordering::Relaxed);
                 }
             }
-            job();
+            f();
         });
         // 先发布待处理计数再入队：工人不会在 pending 增加之前偷走任务导致 fetch_sub 下溢。
         shared.pending.0.fetch_add(1, Ordering::SeqCst);
-        lock(&shared.slots[at].queue).push_back(job);
-        shared.wake_one(at);
+        for d in 0..n {
+            let idx = (at + d) % n;
+            match shared.slots[idx].queue.try_push(job) {
+                Ok(()) => {
+                    shared.wake_one(idx);
+                    return;
+                }
+                Err(returned) => job = returned,
+            }
+        }
+        shared.pending.0.fetch_sub(1, Ordering::AcqRel);
+        job.run();
     }
 
     /// 在工人上执行 `f`。`key` 相同的任务优先进同一个工人的队列（同一站点的页面复用同一份热缓存）；
@@ -304,23 +468,18 @@ impl Pool {
         key: Option<u64>,
         f: impl FnOnce() -> T + Send + 'static,
     ) -> Result<T, Panicked> {
-        let permit = Arc::clone(&self.shared.permits)
-            .acquire_owned()
-            .await
-            .map_err(|_| Panicked)?;
+        self.sync_gate_limit();
+        let permit = self.shared.gate.acquire().await;
         let (tx, rx) = tokio::sync::oneshot::channel();
-        self.submit(
-            key,
-            Box::new(move || {
-                // 调用方在排队期间已取消（接收端释放）：直接放弃尚未开始的任务并归还名额。
-                if tx.is_closed() {
-                    drop(permit);
-                    return;
-                }
-                let _ = tx.send(catch_unwind(AssertUnwindSafe(f)));
+        self.submit_inline(key, move || {
+            // 调用方在排队期间已取消（接收端释放）：直接放弃尚未开始的任务并归还名额。
+            if tx.is_closed() {
                 drop(permit);
-            }),
-        );
+                return;
+            }
+            let _ = tx.send(catch_unwind(AssertUnwindSafe(f)));
+            drop(permit);
+        });
         match rx.await {
             Ok(Ok(v)) => Ok(v),
             _ => Err(Panicked),
@@ -330,17 +489,15 @@ impl Pool {
     /// 把一个不需要结果的任务交给工人（例如交给 `pagesift-net` 的解压）。
     /// 名额用完时在当前线程就地执行（见模块说明）。
     pub fn spawn(&self, f: impl FnOnce() + Send + 'static) {
-        let Ok(permit) = Arc::clone(&self.shared.permits).try_acquire_owned() else {
+        self.sync_gate_limit();
+        let Some(permit) = self.shared.gate.try_acquire() else {
             let _ = catch_unwind(AssertUnwindSafe(f));
             return;
         };
-        self.submit(
-            None,
-            Box::new(move || {
-                let _ = catch_unwind(AssertUnwindSafe(f));
-                drop(permit);
-            }),
-        );
+        self.submit_inline(None, move || {
+            let _ = catch_unwind(AssertUnwindSafe(f));
+            drop(permit);
+        });
     }
 }
 
@@ -463,7 +620,7 @@ mod tests {
         let here = std::thread::current().id();
         let (tx, rx) = std::sync::mpsc::channel();
         let held: Vec<_> = (0..pool.capacity())
-            .map(|_| pool.shared.permits.clone().try_acquire_owned().unwrap())
+            .map(|_| pool.shared.gate.try_acquire().unwrap())
             .collect();
         pool.spawn(move || tx.send(std::thread::current().id()).unwrap());
         assert_eq!(rx.recv().unwrap(), here);

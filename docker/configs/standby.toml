@@ -1,0 +1,30 @@
+# PageSift 温备（Standby）配置模板
+
+[server]
+host = "0.0.0.0"
+port = 3002
+persist_jobs = true
+
+[cache]
+enabled = true
+max_mb = 2048
+
+[gpu]
+mode = "off"
+
+[cluster]
+role = "standby"
+id = "standby-1"
+token = { env = "PAGESIFT_CLUSTER_TOKEN" }
+primary = "gateway:7700"
+listen = "0.0.0.0:7700"
+takeover = "auto"
+fencing = true
+journal = true
+h2c = true
+# 跨公网部署时请改用 TLS：
+# [cluster.tls]
+# ca = "/etc/pagesift/certs/ca.pem"
+# cert = "/etc/pagesift/certs/gateway.pem"
+# key = "/etc/pagesift/certs/gateway.key"
+# server_name = "gateway"

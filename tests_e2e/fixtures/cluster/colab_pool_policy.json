@@ -1,0 +1,73 @@
+{
+  "schema_version": "1.0",
+  "cli_reference": "google-colab-cli v0.8.0",
+  "auth_flag": [
+    "--auth",
+    "adc"
+  ],
+  "concurrency_limits": {
+    "T4": 2,
+    "L4": 2,
+    "combined_gpu_max": 4,
+    "cpu_tested_max": 6,
+    "t4_high_mem_available": false
+  },
+  "env_vars": {
+    "COLAB_CLI_ASSIGN_RETRIES": "3",
+    "COLAB_CLI_RETRY_BACKOFF": "6"
+  },
+  "cooldown_policy": {
+    "fast_503_max_elapsed_ms": 1500,
+    "cold_start_503_min_elapsed_ms": 15000,
+    "cpu_cooldown_window_min": 20,
+    "cpu_burst_threshold": 10,
+    "retry_schedule_sec": [
+      6,
+      12,
+      24
+    ]
+  },
+  "isolation_policy": {
+    "require_per_node_config": true,
+    "config_flag": "--config",
+    "session_flag": "-s",
+    "forbidden_shared_default": "~/.config/colab-cli/sessions.json"
+  },
+  "release_contract": {
+    "expected_sessions_after_stop": 0,
+    "expected_usage_rate_after_stop": "0.00/hr"
+  },
+  "simulated_responses": {
+    "http_412_t4_third": {
+      "status": 412,
+      "elapsed_ms": 420,
+      "accelerator": "T4",
+      "active_same_type": 2,
+      "expected_action": "stop_same_type_scale_fallback_other_gpu_or_cpu_hm"
+    },
+    "http_412_l4_third": {
+      "status": 412,
+      "elapsed_ms": 380,
+      "accelerator": "L4",
+      "active_same_type": 2,
+      "expected_action": "stop_same_type_scale_fallback_other_gpu_or_cpu_hm"
+    },
+    "http_503_fast_cooldown": {
+      "status": 503,
+      "elapsed_ms": 700,
+      "accelerator": null,
+      "expected_action": "enter_cooldown_and_reuse_existing_sessions"
+    },
+    "http_503_cold_start": {
+      "status": 503,
+      "elapsed_ms": 30700,
+      "accelerator": "L4",
+      "expected_action": "retry_same_nbh_up_to_3"
+    },
+    "sessions_released": {
+      "sessions": [],
+      "active_assignments": 0,
+      "usage_rate": "0.00/hr"
+    }
+  }
+}

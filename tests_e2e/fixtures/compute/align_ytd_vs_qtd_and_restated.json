@@ -1,0 +1,57 @@
+{
+  "ytd_sequence": [
+    {"period": "2025Q1", "basis": "YTD", "value": 100.0, "currency": "USD", "unit": "M"},
+    {"period": "2025Q2", "basis": "YTD", "value": 240.0, "currency": "USD", "unit": "M"},
+    {"period": "2025Q3", "basis": "YTD", "value": 420.0, "currency": "USD", "unit": "M"}
+  ],
+  "revisions": [
+    {
+      "id": "obs-prelim",
+      "entity": "CompanyAlpha",
+      "metric": "net_income",
+      "period": "2025Q2",
+      "value": 100.0,
+      "revision": 1,
+      "revisionStatus": "preliminary",
+      "publishedAt": "2025-07-20T00:00:00Z"
+    },
+    {
+      "id": "obs-restated",
+      "entity": "CompanyAlpha",
+      "metric": "net_income",
+      "period": "2025Q2",
+      "value": 94.5,
+      "revision": 2,
+      "revisionStatus": "restated",
+      "supersedes": "obs-prelim",
+      "publishedAt": "2025-09-10T00:00:00Z"
+    }
+  ],
+  "negative_base_trap": {
+    "entity": "TurnaroundCo",
+    "metric": "net_income",
+    "basePeriod": "2024Q3",
+    "baseValue": -100.0,
+    "currPeriod": "2025Q3",
+    "currValue": 50.0,
+    "unit": "M",
+    "currency": "USD"
+  },
+  "forecast_actual_mix_trap": {
+    "entity": "CompanyAlpha",
+    "metric": "revenue",
+    "items": [
+      {"period": "2025", "value": 100.0, "kind": "actual", "currency": "USD", "unit": "M"},
+      {"period": "2026", "value": 140.0, "kind": "forecast", "currency": "USD", "unit": "M"}
+    ]
+  },
+  "unmarked_ytd_qtd_mix_trap": {
+    "entity": "CompanyAlpha",
+    "metric": "revenue",
+    "allowYtdSplit": false,
+    "items": [
+      {"period": "2025Q2", "basis": "YTD", "value": 240.0, "currency": "USD", "unit": "M"},
+      {"period": "2025Q1", "basis": "QTD", "value": 100.0, "currency": "USD", "unit": "M"}
+    ]
+  }
+}

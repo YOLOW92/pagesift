@@ -172,22 +172,7 @@ pub struct RenderStats {
 
 impl Default for RenderStats {
     fn default() -> Self {
-        let d = Delta::DEFAULT.get();
-        Self {
-            navigation: Quantile::new(1.0 - d, true),
-            useful_total: Quantile::new(1.0 - d, true),
-            useless_total: Quantile::new(1.0 - d, true),
-            first_content: Quantile::new(1.0 - d, true),
-            first_byte: std::array::from_fn(|_| Quantile::new(d, false)),
-            default_timeout: WaitCap::new(DEFAULT_TIMEOUT),
-            outages: Mutex::new(Outages::default()),
-            any_outage: AtomicBool::new(false),
-            launch_retry: AtomicU64::new(LAUNCH_RETRY.as_secs_f64().to_bits()),
-            tabs: Admission::new(1),
-            tab_limit: AtomicUsize::new(1),
-            extract_rate: Sharded::default(),
-            extract_per_byte: AtomicU64::new(f64::NAN.to_bits()),
-        }
+        Self::with_admission(Admission::new(1))
     }
 }
 
@@ -200,8 +185,55 @@ fn engine_slot(e: EngineKind) -> usize {
 }
 
 impl RenderStats {
+    fn with_admission(tabs: Admission) -> Self {
+        let d = Delta::DEFAULT.get();
+        Self {
+            navigation: Quantile::new(1.0 - d, true),
+            useful_total: Quantile::new(1.0 - d, true),
+            useless_total: Quantile::new(1.0 - d, true),
+            first_content: Quantile::new(1.0 - d, true),
+            first_byte: std::array::from_fn(|_| Quantile::new(d, false)),
+            default_timeout: WaitCap::new(DEFAULT_TIMEOUT),
+            outages: Mutex::new(Outages::default()),
+            any_outage: AtomicBool::new(false),
+            launch_retry: AtomicU64::new(LAUNCH_RETRY.as_secs_f64().to_bits()),
+            tabs,
+            tab_limit: AtomicUsize::new(1),
+            extract_rate: Sharded::default(),
+            extract_per_byte: AtomicU64::new(f64::NAN.to_bits()),
+        }
+    }
+
     pub fn new() -> Self {
         Self::default()
+    }
+
+    #[allow(dead_code)]
+    pub fn with_cpu_capacity(cpus: usize) -> Self {
+        Self::with_admission(Admission::with_cpu_capacity(1, cpus))
+    }
+
+    pub(super) async fn compute_permit(
+        &self,
+        requested_fanout: usize,
+        budget: &pagesift_flow::ExecutionBudget,
+    ) -> pagesift_flow::ComputePermit {
+        self.tabs.acquire_compute(requested_fanout, budget).await
+    }
+
+    pub(super) async fn gpu_permit(
+        &self,
+        estimated_vram_bytes: usize,
+        budget: &pagesift_flow::ExecutionBudget,
+    ) -> Option<pagesift_flow::GpuPermit> {
+        if budget.gpu_vram_cap_bytes == 0 {
+            return None;
+        }
+        self.tabs.acquire_gpu(estimated_vram_bytes, budget).await
+    }
+
+    pub(super) fn note_gpu_stats(&self, oom_splits: u64) {
+        self.tabs.note_gpu_stats(oom_splits);
     }
 
     /// 记录一次完成的浏览器渲染。`first_content` 只在页面文字确实超过 HTTP 正文时才有值。

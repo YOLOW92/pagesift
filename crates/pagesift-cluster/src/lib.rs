@@ -14,6 +14,7 @@
 //! - [`stats`]：统计增量合并与先验下发；
 //! - [`frame`]、[`transport`]：帧格式、HTTP/2（h2c / TLS / 双向 TLS）、令牌认证、版本协商。
 
+pub mod capabilities;
 pub mod clock;
 mod codec;
 pub mod coordinator;
@@ -29,6 +30,10 @@ pub mod stats;
 pub mod transport;
 pub mod types;
 
+pub use capabilities::{
+    GpuCapability, IsaFlags, NodeCapabilities, RuntimeMode, TaskResourceNeed, WorkloadClass,
+    admits, score_worker,
+};
 pub use clock::{Clock, ManualClock, MonoClock};
 pub use coordinator::{BoxFuture, Completed, Coordinator, Deliver};
 pub use gateway::{GatewayConfig, GatewayCoordinator};

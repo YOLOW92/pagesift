@@ -14,7 +14,7 @@ use std::time::Instant;
 
 use pagesift_api::{ApiError, ErrorCode, PageBudget};
 use pagesift_extract::context::compile_context_pack;
-use pagesift_graph::context::ConsumerCheckpoint;
+use pagesift_graph::context::{ConsumerCheckpoint, UnitChangeKind};
 use pagesift_store::DEFAULT_DELTA_POLL_LIMIT;
 use serde_json::{Map, Value, json};
 
@@ -109,12 +109,23 @@ async fn handle_ingest(
     }
     let (corpus, delta) =
         ingest_documents(scraper, tenant, &source_id, docs, match_mode, spec, persist).await?;
+    let ambiguous_unit_ids: Vec<&str> = delta
+        .as_ref()
+        .map(|d| {
+            d.unit_transitions
+                .iter()
+                .filter(|t| t.change_kind == UnitChangeKind::AmbiguousLineage)
+                .map(|t| t.unit_id.as_str())
+                .collect()
+        })
+        .unwrap_or_default();
     Ok(json!({
         "success": true,
         "sourceId": source_id,
         "persisted": persist,
         "liveUnitCount": corpus.index.units.len(),
         "visibilities": corpus.visibilities,
+        "ambiguousUnitIds": ambiguous_unit_ids,
         "delta": delta,
     }))
 }
@@ -128,10 +139,17 @@ async fn handle_sync(
     let match_mode = parse_match_mode(obj.get("matchMode"))?;
     let spec = parse_spec_stamp(obj.get("specStamp"))?;
     let (delta, vis) = sync_source_context(scraper, tenant, &source_id, match_mode, spec).await?;
+    let ambiguous_unit_ids: Vec<&str> = delta
+        .unit_transitions
+        .iter()
+        .filter(|t| t.change_kind == UnitChangeKind::AmbiguousLineage)
+        .map(|t| t.unit_id.as_str())
+        .collect();
     Ok(json!({
         "success": true,
         "sourceId": source_id,
         "visibility": vis,
+        "ambiguousUnitIds": ambiguous_unit_ids,
         "delta": delta,
     }))
 }

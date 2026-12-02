@@ -1,0 +1,16 @@
+{
+  "entity": "CompanyBeta",
+  "metric": "target_price",
+  "currency": "USD",
+  "claims": [
+    {"id": "c1", "source": "reuters", "originRoot": "reuters.example/filing-1", "value": 100.0},
+    {"id": "c2", "source": "yahoo_syndicated", "originRoot": "reuters.example/filing-1", "value": 100.0},
+    {"id": "c3", "source": "msn_mirror", "originRoot": "reuters.example/filing-1", "value": 100.0},
+    {"id": "c4", "source": "finance_blog_a", "originRoot": "reuters.example/filing-1", "value": 100.0},
+    {"id": "c5", "source": "finance_blog_b", "originRoot": "reuters.example/filing-1", "value": 100.0},
+    {"id": "c6", "source": "sec_edgar", "originRoot": "sec.example/filing-2", "value": 160.0}
+  ],
+  "expected_n_eff": 2,
+  "expected_dedup_mean": 130.0,
+  "naive_un_dedup_mean": 110.0
+}

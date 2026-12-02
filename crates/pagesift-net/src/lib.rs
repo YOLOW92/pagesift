@@ -6,7 +6,8 @@
 //!
 //! 已知限制：走 HTTP 代理时目标域名由代理解析，只能校验 URL 本身（协议、IP 字面量、内部域名）。
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
+#![deny(unsafe_op_in_unsafe_fn)]
 
 mod charset;
 mod client;
@@ -21,6 +22,7 @@ pub mod media;
 mod offload;
 pub mod resources;
 mod session;
+mod simd;
 mod ssrf;
 mod stages;
 mod tls;
@@ -44,8 +46,9 @@ pub use fetch::{
 };
 pub use fingerprint::FingerprintProfile;
 pub use host_connections::HostConnectionStats;
-pub use offload::{CpuJob, set_cpu_executor};
+pub use offload::{CpuJob, set_cpu_executor, set_in_worker_probe};
 pub use reqwest::header::HeaderMap;
+pub use resources::{ExecutionBudget, MemoryPressure};
 pub use session::{
     BrowserCookie, CookieSession, SessionConfig, SessionError, SessionSnapshot, SessionStats,
 };
@@ -58,3 +61,6 @@ pub use tls::TlsErrorKind;
 pub use ua::{DEFAULT_USER_AGENT, UserAgentError, product_token, validate_user_agent};
 pub use url::Url;
 pub use wait::WaitPrice;
+
+#[cfg(test)]
+mod m1_2a_tests;

@@ -1,0 +1,54 @@
+{
+  "originRoot": "https://www.sec.gov/edgar/0000320193-26-0001",
+  "originContentHash": "e1b2632773ee42afeecd1be1d39a8ea77fa0284ff411c1bdc6b9ac8ae06803a5",
+  "expectedIndependentSourceCount": 1,
+  "mirrors": [
+    {
+      "nodeId": "node-fin",
+      "unitId": "u-mirror-sec-primary",
+      "sourceType": "primary",
+      "url": "https://www.sec.gov/edgar/0000320193-26-0001",
+      "originRoot": "https://www.sec.gov/edgar/0000320193-26-0001",
+      "originContentHash": "e1b2632773ee42afeecd1be1d39a8ea77fa0284ff411c1bdc6b9ac8ae06803a5",
+      "claim": {
+        "subject": "AAPL",
+        "metric": "Q3 net sales",
+        "value": 94930,
+        "unit": "million_USD"
+      },
+      "text": "Apple Inc. (AAPL) Form 10-Q Q3 FY2026: Total net sales $94,930 million."
+    },
+    {
+      "nodeId": "node-tech",
+      "unitId": "u-mirror-reuters",
+      "sourceType": "syndicated_mirror",
+      "via": "reuters-wire",
+      "url": "https://wire-a.example.com/news/aapl-q3-10q-reprint",
+      "originRoot": "https://www.sec.gov/edgar/0000320193-26-0001",
+      "originContentHash": "e1b2632773ee42afeecd1be1d39a8ea77fa0284ff411c1bdc6b9ac8ae06803a5",
+      "claim": {
+        "subject": "AAPL",
+        "metric": "Q3 net sales",
+        "value": 94930,
+        "unit": "million_USD"
+      },
+      "text": "Syndicated SEC 10-Q report: Apple Inc. (AAPL) Form 10-Q Q3 FY2026: Total net sales $94,930 million."
+    },
+    {
+      "nodeId": "node-energy",
+      "unitId": "u-mirror-bloomberg",
+      "sourceType": "syndicated_mirror",
+      "via": "market-digest",
+      "url": "https://digest-b.example.net/filings/aapl-2026-q3",
+      "originRoot": "https://www.sec.gov/edgar/0000320193-26-0001",
+      "originContentHash": "e1b2632773ee42afeecd1be1d39a8ea77fa0284ff411c1bdc6b9ac8ae06803a5",
+      "claim": {
+        "subject": "AAPL",
+        "metric": "Q3 net sales",
+        "value": 94930,
+        "unit": "million_USD"
+      },
+      "text": "Filing mirror excerpt: Apple Inc. (AAPL) Form 10-Q Q3 FY2026: Total net sales $94,930 million."
+    }
+  ]
+}

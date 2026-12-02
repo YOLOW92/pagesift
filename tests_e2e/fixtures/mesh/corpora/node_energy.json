@@ -1,0 +1,43 @@
+{
+  "nodeId": "node-energy",
+  "domains": [
+    "energy",
+    "power-grid",
+    "datacenter-cooling"
+  ],
+  "freshnessMs": 1767225600000,
+  "accessPolicy": "tenant-scoped",
+  "capabilities": {
+    "supportsMatch": true,
+    "supportsBundle": true,
+    "supportsEvents": true,
+    "costTier": "low"
+  },
+  "documents": [
+    {
+      "docId": "doc-energy-grid-tariff",
+      "url": "https://grid.example.org/tariffs/2026-q1",
+      "originRoot": "https://grid.example.org/tariffs/2026-q1",
+      "title": "Industrial AI Datacenter Power Tariff Schedule",
+      "fetchedAt": "2026-01-01T00:00:00Z",
+      "units": [
+        {
+          "unitId": "u-energy-tariff-v1",
+          "entityName": "ERCOT-West-Substation",
+          "text": "Industrial datacenter wholesale electricity tariff v1 is $0.072/kWh with PUE 1.18 and 450 MW substation headroom.",
+          "claim": {
+            "subject": "datacenter_power_tariff",
+            "metric": "electricity_price",
+            "value": 0.072,
+            "unit": "USD/kWh",
+            "version": 1
+          },
+          "span": [
+            0,
+            117
+          ]
+        }
+      ]
+    }
+  ]
+}

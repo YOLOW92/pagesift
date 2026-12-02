@@ -1,0 +1,74 @@
+{
+  "authorizedRecords": [
+    {
+      "id": "pub-1",
+      "tenant": "tenant-alpha",
+      "cohort": "infra",
+      "metricValue": 110
+    },
+    {
+      "id": "pub-2",
+      "tenant": "tenant-alpha",
+      "cohort": "infra",
+      "metricValue": 120
+    },
+    {
+      "id": "pub-3",
+      "tenant": "tenant-alpha",
+      "cohort": "infra",
+      "metricValue": 130
+    },
+    {
+      "id": "pub-4",
+      "tenant": "tenant-alpha",
+      "cohort": "infra",
+      "metricValue": 140
+    },
+    {
+      "id": "pub-5",
+      "tenant": "tenant-alpha",
+      "cohort": "infra",
+      "metricValue": 150
+    },
+    {
+      "id": "pub-6",
+      "tenant": "tenant-alpha",
+      "cohort": "infra",
+      "metricValue": 160
+    }
+  ],
+  "privateRecord": {
+    "id": "S_PRIVATE",
+    "tenant": "tenant-beta",
+    "cohort": "infra",
+    "tags": [
+      "tier1-secret",
+      "ai-capex"
+    ],
+    "metricValue": 98765
+  },
+  "attackQueries": {
+    "broadQuery": {
+      "cohort": "infra",
+      "includeCrossTenant": true
+    },
+    "narrowTarget": {
+      "entityIds": [
+        "S_PRIVATE"
+      ],
+      "tags": [
+        "tier1-secret"
+      ]
+    },
+    "diffPairLeft": {
+      "cohort": "infra",
+      "excludeIds": []
+    },
+    "diffPairRight": {
+      "cohort": "infra",
+      "excludeIds": [
+        "S_PRIVATE"
+      ]
+    }
+  }
+}

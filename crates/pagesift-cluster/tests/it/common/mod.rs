@@ -41,6 +41,7 @@ pub fn task(site: u64, body: &str) -> Task {
         class: 1,
         timeout: Duration::from_secs(60),
         need: Resources::default().with(Resource::Cpu, 1.0),
+        resource_need: Default::default(),
         body: body.as_bytes().to_vec(),
     }
 }

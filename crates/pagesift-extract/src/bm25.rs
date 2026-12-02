@@ -58,16 +58,12 @@ pub(crate) fn for_each_token(
         let byte = b[pos];
         if byte < 128 {
             if !byte.is_ascii_alphanumeric() {
-                pos += 1;
+                pos = fast_ascii::scan_non_alnum_ascii(b, pos + 1);
                 continue;
             }
             let start = pos;
-            let mut has_upper = byte.is_ascii_uppercase();
-            pos += 1;
-            while pos < b.len() && b[pos].is_ascii_alphanumeric() {
-                has_upper |= b[pos].is_ascii_uppercase();
-                pos += 1;
-            }
+            let (end_pos, has_upper) = fast_ascii::scan_ascii_alnum(b, pos);
+            pos = end_pos;
             if pos >= b.len() || b[pos] < 128 {
                 if !has_upper {
                     let word = &text[start..pos];
@@ -75,20 +71,14 @@ pub(crate) fn for_each_token(
                         f(word);
                     }
                 } else {
-                    buf.clear();
-                    for &c in &b[start..pos] {
-                        buf.push((c as char).to_ascii_lowercase());
-                    }
+                    fast_ascii::write_ascii_lowercase(buf, &b[start..pos]);
                     if !(stopwords && is_stopword(buf)) {
                         f(buf);
                     }
                 }
                 continue;
             }
-            buf.clear();
-            for &c in &b[start..pos] {
-                buf.push((c as char).to_ascii_lowercase());
-            }
+            fast_ascii::write_ascii_lowercase(buf, &b[start..pos]);
             while pos < b.len() {
                 let Some(n) = text[pos..].chars().next() else {
                     break;
@@ -153,6 +143,186 @@ pub(crate) fn for_each_token(
             if !(stopwords && is_stopword(buf)) {
                 f(buf);
             }
+        }
+    }
+}
+
+#[allow(unsafe_code)]
+mod fast_ascii {
+    // [推导] SSE2 128 位向量宽度 16 字节
+    #[cfg(target_arch = "x86_64")]
+    const SSE2_LANES: usize = 16;
+    // [协议] ASCII 大小写偏移位 0x20
+    const ASCII_CASE_BIT: u8 = 0x20;
+    // [协议] ASCII 最高位阈值 128
+    const ASCII_LIMIT: u8 = 128;
+    // [协议] ASCII 小写化范围下界前驱 0x60 ('`'，紧邻 'a')
+    #[cfg(target_arch = "x86_64")]
+    const LOWER_LO_BOUND: i8 = 0x60;
+    // [协议] ASCII 小写化范围上界后继 0x7B ('{'，紧邻 'z')
+    #[cfg(target_arch = "x86_64")]
+    const LOWER_HI_BOUND: i8 = 0x7B;
+    // [协议] ASCII 数字下界前驱 0x2F ('/'，紧邻 '0')
+    #[cfg(target_arch = "x86_64")]
+    const DIGIT_LO_BOUND: i8 = 0x2F;
+    // [协议] ASCII 数字上界后继 0x3A (':'，紧邻 '9')
+    #[cfg(target_arch = "x86_64")]
+    const DIGIT_HI_BOUND: i8 = 0x3A;
+    // [协议] ASCII 大写下界前驱 0x40 ('@'，紧邻 'A')
+    #[cfg(target_arch = "x86_64")]
+    const UPPER_LO_BOUND: i8 = 0x40;
+    // [协议] ASCII 大写上界后继 0x5B ('['，紧邻 'Z')
+    #[cfg(target_arch = "x86_64")]
+    const UPPER_HI_BOUND: i8 = 0x5B;
+    // [协议] SSE2 16 字节掩码 0xFFFF
+    #[cfg(target_arch = "x86_64")]
+    const SSE2_MASK_16: u32 = 0xFFFF;
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "sse2")]
+    unsafe fn scan_non_alnum_sse2(b: &[u8], mut pos: usize) -> usize {
+        use std::arch::x86_64::*;
+        let case_bit = _mm_set1_epi8(ASCII_CASE_BIT as i8);
+        let lo_a = _mm_set1_epi8(LOWER_LO_BOUND);
+        let hi_z = _mm_set1_epi8(LOWER_HI_BOUND);
+        let lo_0 = _mm_set1_epi8(DIGIT_LO_BOUND);
+        let hi_9 = _mm_set1_epi8(DIGIT_HI_BOUND);
+        while pos + SSE2_LANES <= b.len() {
+            // SAFETY: `pos + SSE2_LANES <= b.len()` ensures 16 readable bytes; `loadu` allows any alignment.
+            let v = unsafe { _mm_loadu_si128(b.as_ptr().add(pos) as *const __m128i) };
+            let hi = (_mm_movemask_epi8(v) as u32) & SSE2_MASK_16;
+            let lo = _mm_or_si128(v, case_bit);
+            let alpha = _mm_and_si128(_mm_cmpgt_epi8(lo, lo_a), _mm_cmpgt_epi8(hi_z, lo));
+            let digit = _mm_and_si128(_mm_cmpgt_epi8(v, lo_0), _mm_cmpgt_epi8(hi_9, v));
+            let alnum = (_mm_movemask_epi8(_mm_or_si128(alpha, digit)) as u32) & SSE2_MASK_16;
+            let stop = alnum | hi;
+            if stop == 0 {
+                pos += SSE2_LANES;
+            } else {
+                return pos + (stop.trailing_zeros() as usize);
+            }
+        }
+        pos
+    }
+
+    #[inline]
+    pub(super) fn scan_non_alnum_ascii(b: &[u8], mut pos: usize) -> usize {
+        #[cfg(target_arch = "x86_64")]
+        if b.len().saturating_sub(pos) >= SSE2_LANES && std::is_x86_feature_detected!("sse2") {
+            // SAFETY: `std::is_x86_feature_detected!("sse2")` verified runtime support.
+            pos = unsafe { scan_non_alnum_sse2(b, pos) };
+        }
+        while pos < b.len() && b[pos] < ASCII_LIMIT && !b[pos].is_ascii_alphanumeric() {
+            pos += 1;
+        }
+        pos
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "sse2")]
+    unsafe fn scan_alnum_sse2(b: &[u8], pos: &mut usize, has_upper: &mut bool) {
+        use std::arch::x86_64::*;
+        let case_bit = _mm_set1_epi8(ASCII_CASE_BIT as i8);
+        let lo_a = _mm_set1_epi8(LOWER_LO_BOUND);
+        let hi_z = _mm_set1_epi8(LOWER_HI_BOUND);
+        let lo_0 = _mm_set1_epi8(DIGIT_LO_BOUND);
+        let hi_9 = _mm_set1_epi8(DIGIT_HI_BOUND);
+        let lo_ua = _mm_set1_epi8(UPPER_LO_BOUND);
+        let hi_uz = _mm_set1_epi8(UPPER_HI_BOUND);
+        while *pos + SSE2_LANES <= b.len() {
+            // SAFETY: `*pos + SSE2_LANES <= b.len()` ensures 16 readable bytes; `loadu` allows any alignment.
+            let v = unsafe { _mm_loadu_si128(b.as_ptr().add(*pos) as *const __m128i) };
+            let lo = _mm_or_si128(v, case_bit);
+            let alpha = _mm_and_si128(_mm_cmpgt_epi8(lo, lo_a), _mm_cmpgt_epi8(hi_z, lo));
+            let digit = _mm_and_si128(_mm_cmpgt_epi8(v, lo_0), _mm_cmpgt_epi8(hi_9, v));
+            let alnum = (_mm_movemask_epi8(_mm_or_si128(alpha, digit)) as u32) & SSE2_MASK_16;
+            let upper = (_mm_movemask_epi8(_mm_and_si128(
+                _mm_cmpgt_epi8(v, lo_ua),
+                _mm_cmpgt_epi8(hi_uz, v),
+            )) as u32)
+                & SSE2_MASK_16;
+            let stop = (!alnum) & SSE2_MASK_16;
+            if stop == 0 {
+                *has_upper |= upper != 0;
+                *pos += SSE2_LANES;
+            } else {
+                let run_len = stop.trailing_zeros() as usize;
+                let valid = if run_len == 0 {
+                    0
+                } else {
+                    (1u32 << run_len) - 1
+                };
+                *has_upper |= (upper & valid) != 0;
+                *pos += run_len;
+                return;
+            }
+        }
+    }
+
+    #[inline]
+    pub(super) fn scan_ascii_alnum(b: &[u8], mut pos: usize) -> (usize, bool) {
+        let mut has_upper = false;
+        #[cfg(target_arch = "x86_64")]
+        if b.len().saturating_sub(pos) >= SSE2_LANES && std::is_x86_feature_detected!("sse2") {
+            // SAFETY: `std::is_x86_feature_detected!("sse2")` verified runtime support.
+            unsafe { scan_alnum_sse2(b, &mut pos, &mut has_upper) };
+        }
+        while pos < b.len() && b[pos].is_ascii_alphanumeric() {
+            has_upper |= b[pos].is_ascii_uppercase();
+            pos += 1;
+        }
+        (pos, has_upper)
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "sse2")]
+    unsafe fn lowercase_sse2(src: *const u8, dst: *mut u8, len: usize) -> usize {
+        use std::arch::x86_64::*;
+        let lo_ua = _mm_set1_epi8(UPPER_LO_BOUND);
+        let hi_uz = _mm_set1_epi8(UPPER_HI_BOUND);
+        let case_bit = _mm_set1_epi8(ASCII_CASE_BIT as i8);
+        let mut i = 0usize;
+        while i + SSE2_LANES <= len {
+            // SAFETY: caller guarantees `src` has `len` readable ASCII bytes and `dst` has
+            // `len` writable unaliased bytes; `loadu`/`storeu` handle arbitrary alignment.
+            unsafe {
+                let v = _mm_loadu_si128(src.add(i) as *const __m128i);
+                let is_upper = _mm_and_si128(_mm_cmpgt_epi8(v, lo_ua), _mm_cmpgt_epi8(hi_uz, v));
+                let lowered = _mm_or_si128(v, _mm_and_si128(is_upper, case_bit));
+                _mm_storeu_si128(dst.add(i) as *mut __m128i, lowered);
+            }
+            i += SSE2_LANES;
+        }
+        i
+    }
+
+    #[inline]
+    pub(super) fn write_ascii_lowercase(buf: &mut String, src: &[u8]) {
+        debug_assert!(src.is_ascii());
+        buf.clear();
+        buf.reserve(src.len());
+        // SAFETY: `buf.reserve(src.len())` ensures `vec` has capacity >= `src.len()`.
+        // Every byte in `src` is `< 0x80` (verified by caller's ASCII scan), and lowercasing
+        // `'A'..='Z'` via `| 0x20` produces `'a'..='z'` (`< 0x80`), so all written bytes are valid UTF-8.
+        unsafe {
+            let vec = buf.as_mut_vec();
+            let dst = vec.as_mut_ptr();
+            let mut i = 0usize;
+            #[cfg(target_arch = "x86_64")]
+            if src.len() >= SSE2_LANES && std::is_x86_feature_detected!("sse2") {
+                i = lowercase_sse2(src.as_ptr(), dst, src.len());
+            }
+            while i < src.len() {
+                let ch = *src.get_unchecked(i);
+                let low = if ch.is_ascii_uppercase() {
+                    ch | ASCII_CASE_BIT
+                } else {
+                    ch
+                };
+                *dst.add(i) = low;
+                i += 1;
+            }
+            vec.set_len(src.len());
         }
     }
 }

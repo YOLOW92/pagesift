@@ -1,0 +1,26 @@
+[package]
+name = "pagesift-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "2.0 Runtime: declarative task contracts, dynamic compile/route, persistent live execution with generation fencing, experience reuse, and cycle/privilege-safe composition"
+
+[dependencies]
+pagesift-compute = { version = "1.8.0", path = "../pagesift-compute" }
+pagesift-flow = { version = "1.8.0", path = "../pagesift-flow" }
+pagesift-graph = { version = "1.8.0", path = "../pagesift-graph" }
+pagesift-mesh = { version = "1.8.0", path = "../pagesift-mesh" }
+pagesift-net = { version = "1.8.0", path = "../pagesift-net" }
+pagesift-stat = { version = "1.8.0", path = "../pagesift-stat" }
+pagesift-store = { version = "1.8.0", path = "../pagesift-store" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.1"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["sync", "rt", "time", "macros"] }
+uuid = { version = "1.26.1", features = ["v4", "serde"] }
+
+[dev-dependencies]
+tempfile = "3"

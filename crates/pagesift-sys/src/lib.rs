@@ -5,11 +5,15 @@
 //! 不能替宿主改分配器参数。
 
 #![deny(unsafe_code)]
+#![deny(unsafe_op_in_unsafe_fn)]
 
 mod alloc;
 pub use alloc::SmallCache;
 #[doc(hidden)]
 pub use alloc::small_cache_simulate_numa;
+
+#[cfg(test)]
+mod m1_2a_tests;
 
 /// 固定 glibc 的 mmap 阈值。
 ///
@@ -57,10 +61,12 @@ fn available_cpus() -> usize {
     std::thread::available_parallelism().map_or(1, |n| n.get())
 }
 
-/// 显式通知 glibc 分配器向操作系统释放无用堆页面。
+/// 回收小块全局池中可归还的整页大块，并显式通知 glibc 分配器向操作系统释放无用堆页面。
 pub fn trim_memory() {
+    let _ = SmallCache::drain_global_pools();
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
+        // SAFETY: malloc_trim(0) 由 glibc 提供，释放堆顶及可归还的空闲页面，任意时刻调用均安全。
         #[allow(unsafe_code)]
         unsafe {
             libc::malloc_trim(0);

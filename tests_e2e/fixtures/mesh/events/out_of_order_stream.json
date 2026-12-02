@@ -1,0 +1,64 @@
+{
+  "targetEntityId": "ent-en-aapl",
+  "targetConclusionId": "conc-aapl-rev",
+  "unrelatedEntityId": "ent-unrelated-e2",
+  "outOfOrderDelivery": [
+    {
+      "seq": 3,
+      "eventType": "claim_updated",
+      "entityId": "ent-en-aapl",
+      "payload": {
+        "value": 95.2,
+        "stage": "final"
+      }
+    },
+    {
+      "seq": 1,
+      "eventType": "claim_created",
+      "entityId": "ent-en-aapl",
+      "payload": {
+        "value": 94.0,
+        "stage": "draft"
+      }
+    },
+    {
+      "seq": 2,
+      "eventType": "claim_updated",
+      "entityId": "ent-en-aapl",
+      "payload": {
+        "value": 94.9,
+        "stage": "revised"
+      }
+    },
+    {
+      "seq": 2,
+      "eventType": "claim_updated",
+      "entityId": "ent-en-aapl",
+      "payload": {
+        "value": 94.9,
+        "stage": "duplicate"
+      }
+    }
+  ],
+  "priorityPair": [
+    {
+      "seq": 10,
+      "priority": "low",
+      "eventType": "layout_shift",
+      "entityId": "ent-en-aapl",
+      "summary": "Sidebar nav shifted"
+    },
+    {
+      "seq": 11,
+      "priority": "critical",
+      "eventType": "claim_retracted",
+      "entityId": "ent-en-aapl",
+      "summary": "Core price claim retracted due to restatement"
+    }
+  ],
+  "retentionWindowCase": {
+    "retentionLimit": 5,
+    "totalEvents": 20,
+    "consumerLastAckSeq": 1
+  }
+}

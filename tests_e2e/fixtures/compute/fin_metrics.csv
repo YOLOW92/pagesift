@@ -1,0 +1,14 @@
+entity,period,metric,value,unit,currency,basis,revision
+SEMI_A,2024Q3,revenue,1000.0,million,USD,QTD,final
+SEMI_A,2024Q3,cogs,600.0,million,USD,QTD,final
+SEMI_A,2025Q3,revenue,1250.0,million,USD,QTD,final
+SEMI_A,2025Q3,cogs,687.5,million,USD,QTD,final
+SEMI_B,2024Q3,revenue,800.0,million,USD,QTD,final
+SEMI_B,2024Q3,cogs,520.0,million,USD,QTD,final
+SEMI_B,2025Q3,revenue,960.0,million,USD,QTD,final
+SEMI_B,2025Q3,cogs,576.0,million,USD,QTD,final
+CompanyAlpha,2025Q2,capex,100.0,billion,CNY,QTD,final
+CompanyAlpha,2025Q3,capex,135.0,billion,CNY,QTD,final
+CompanyAlpha,2025Q2,revenue,500.0,billion,CNY,QTD,final
+CompanyAlpha,2025Q3,revenue,620.0,billion,CNY,QTD,final
+EURO_CORP,2025Q3,revenue,100.0,million,EUR,QTD,final

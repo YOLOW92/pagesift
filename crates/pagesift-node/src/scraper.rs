@@ -53,6 +53,7 @@ impl BatchItem {
 pub struct Scraper {
     inner: std::sync::RwLock<Option<Core>>,
     closed: AtomicBool,
+    browser_preflight_err: Option<ApiError>,
 }
 
 #[napi]
@@ -62,8 +63,8 @@ impl Scraper {
         ts_args_type = "config?: ScraperConfig | undefined | null"
     )]
     pub fn new(env: &Env, config: Option<Value>) -> Result<Self> {
-        let config = crate::error::strict::<ScraperConfig>(config)
-            .and_then(ScraperConfig::into_core)
+        let (config, browser_preflight_err) = crate::error::strict::<ScraperConfig>(config)
+            .and_then(ScraperConfig::into_core_with_preflight)
             .map_err(|e| error::to_js(env, &e))?;
         let inner = napi::bindgen_prelude::within_runtime_if_available(|| {
             pagesift::Scraper::new(config)
@@ -72,6 +73,7 @@ impl Scraper {
         Ok(Self {
             inner: std::sync::RwLock::new(Some(Arc::new(inner))),
             closed: AtomicBool::new(false),
+            browser_preflight_err,
         })
     }
 
@@ -88,6 +90,7 @@ impl Scraper {
     ) -> Result<PromiseRaw<'e, Page>> {
         let ready = self.live().and_then(|core| {
             let opts = crate::error::strict::<ScrapeOptions>(options)?.to_api()?;
+            self.check_browser_preflight(opts.engine.as_deref())?;
             Ok((core, opts))
         });
         let fut = async move {
@@ -112,7 +115,7 @@ impl Scraper {
         urls: Vec<String>,
         options: Option<Value>,
     ) -> Result<PromiseRaw<'e, Vec<BatchItem>>> {
-        let ready = self.batch(urls, options);
+        let ready = self.batch(urls, options, true);
         let fut = async move {
             let (core, opts, urls, concurrency) = match ready {
                 Ok(r) => r,
@@ -178,7 +181,7 @@ impl Scraper {
         options: Option<Value>,
     ) -> Result<ScrapeStream> {
         let (core, opts, urls, concurrency) = self
-            .batch(urls, options)
+            .batch(urls, options, true)
             .map_err(|e| error::to_js(env, &e))?;
         let (tx, rx) = mpsc::channel(concurrency);
         let driver = napi::bindgen_prelude::spawn(drive_scrape(core, opts, urls, concurrency, tx));
@@ -194,6 +197,7 @@ impl Scraper {
         self.live()
             .and_then(|core| {
                 let o = crate::error::strict::<CrawlOptions>(options)?;
+                self.check_browser_preflight(o.engine.as_deref())?;
                 crawl::start(core, url, o)
             })
             .map_err(|e| error::to_js(env, &e))
@@ -280,7 +284,7 @@ impl Scraper {
             .map(|f| (f.filename.clone(), FileInput::from(f)))
             .collect();
         let (core, opts, concurrency) = self
-            .batch(Vec::new(), options)
+            .batch(Vec::new(), options, false)
             .and_then(|(core, opts, _, concurrency)| {
                 parse::check_options(&core, &opts)?;
                 Ok((core, opts, concurrency))
@@ -391,15 +395,30 @@ impl Scraper {
             .ok_or_else(|| ApiError::invalid("this Scraper has been closed"))
     }
 
+    fn check_browser_preflight(&self, engine: Option<&str>) -> Fallible<()> {
+        if engine == Some("http") {
+            return Ok(());
+        }
+        if let Some(err) = &self.browser_preflight_err {
+            return Err(err.clone());
+        }
+        Ok(())
+    }
+
     fn batch(
         &self,
         urls: Vec<String>,
         options: Option<Value>,
+        check_browser: bool,
     ) -> Fallible<(Core, Arc<ApiOptions>, Vec<String>, usize)> {
         let core = self.live()?;
         let options = crate::error::strict::<BatchOptions>(options)?;
         let concurrency = options.concurrency.unwrap_or(DEFAULT_CONCURRENCY).max(1) as usize;
-        Ok((core, Arc::new(options.to_api()?), urls, concurrency))
+        let api_opts = options.to_api()?;
+        if check_browser {
+            self.check_browser_preflight(api_opts.engine.as_deref())?;
+        }
+        Ok((core, Arc::new(api_opts), urls, concurrency))
     }
 }
 

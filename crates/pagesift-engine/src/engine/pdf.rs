@@ -5,6 +5,45 @@ use pagesift_api::types::{PageMarkdown, PdfParser};
 
 use super::*;
 
+/// [策略] 未知具体模型清单时单次 OCR GPU 显存保守预约 1 GiB（对齐 pagesift-ocr FROM_DIRS_GPU_VRAM_BASE）
+pub(super) const DEFAULT_OCR_VRAM_ESTIMATE_BYTES: usize = 1usize << 30;
+
+pub(super) fn remaining_ms(deadline: Instant) -> u64 {
+    let rem = deadline.saturating_duration_since(Instant::now());
+    if rem.is_zero() {
+        0
+    } else {
+        (rem.as_millis().min(u64::MAX as u128) as u64).max(1)
+    }
+}
+
+pub(super) fn effective_deadline_ms(
+    deadline: Option<Instant>,
+    budget_deadline_ms: Option<u64>,
+) -> Option<u64> {
+    match (deadline.map(remaining_ms), budget_deadline_ms) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
+pub(super) fn clamp_deadline(
+    deadline: Option<Instant>,
+    budget_deadline_ms: Option<u64>,
+) -> Option<Instant> {
+    let budget_deadline =
+        budget_deadline_ms.and_then(|ms| Instant::now().checked_add(Duration::from_millis(ms)));
+    match (deadline, budget_deadline) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
+pub(super) fn is_oom_fallback(reason: &str) -> bool {
+    let lower = reason.to_ascii_lowercase();
+    lower.contains("oom") || lower.contains("out of memory")
+}
+
 impl Scraper {
     /// 解析 PDF 字节，组装成和 scrape 相同的文档。`deadline` 是整个请求的截止时间（没有时解析时限全由 pagesift-pdf 按文件大小估计）。
     /// `parsers` 里没有 `pdf` 时不解析，和 Firecrawl 一样把原文件按 base64 放进 `markdown`/`html`。
@@ -47,6 +86,32 @@ impl Scraper {
             .fetcher()
             .acquire_stage(pagesift_net::NetworkStage::Parse)
             .await;
+        let budget = pagesift_net::resources::active_budget();
+        let pressure = pagesift_net::resources::memory_pressure();
+        let (gpu_permit, compute_permit, effective_gpu_cap) = if ocr.is_some() {
+            if budget.gpu_vram_cap_bytes == 0 {
+                let compute = self
+                    .render_stats
+                    .compute_permit(budget.effective_cpu_threads(pressure), &budget)
+                    .await;
+                (None, Some(compute), 0usize)
+            } else if let Some(gpu) = self
+                .render_stats
+                .gpu_permit(DEFAULT_OCR_VRAM_ESTIMATE_BYTES, &budget)
+                .await
+            {
+                let compute = self.render_stats.compute_permit(1, &budget).await;
+                (Some(gpu), Some(compute), budget.gpu_vram_cap_bytes)
+            } else {
+                let compute = self
+                    .render_stats
+                    .compute_permit(budget.effective_cpu_threads(pressure), &budget)
+                    .await;
+                (None, Some(compute), 0usize)
+            }
+        } else {
+            (None, None, 0usize)
+        };
         let t = Instant::now();
         let page_limit = parser.max_pages;
         // `exportImages`：识别全部图片、Markdown 按阅读顺序引用 `images/<id>`、按原编码导出
@@ -54,6 +119,18 @@ impl Scraper {
         // 字节移进解析任务，解析完就释放；时限从拿到 CPU 名额时算剩下多少
         // 解析时限由 pagesift-pdf 按"字节数 → 耗时"的回归给出（0.88），请求的截止时间只作硬上限
         let result = cpu_task(move || {
+            let _gpu_permit = gpu_permit;
+            let _compute_permit = compute_permit;
+            let pdf_budget = pagesift_pdf::PdfBudget {
+                max_cpu_threads: if pagesift_flow::Pool::in_worker() {
+                    1
+                } else {
+                    budget.effective_cpu_threads(pressure)
+                },
+                memory_cap_bytes: budget.memory_cap_bytes,
+                gpu_vram_cap_bytes: effective_gpu_cap,
+                deadline_ms: effective_deadline_ms(deadline, budget.deadline_ms),
+            };
             let popts = pagesift_pdf::Options {
                 timeout: deadline.map(|d| d.saturating_duration_since(Instant::now())),
                 force_ocr,
@@ -66,7 +143,7 @@ impl Scraper {
                 },
                 ..Default::default()
             };
-            pagesift_pdf::extract_with(&bytes, &popts)
+            pagesift_pdf::extract_with_budget(&bytes, &popts, &pdf_budget)
         })
         .await?;
         let pdf = match result {
@@ -96,6 +173,9 @@ impl Scraper {
                     p.warnings.push(format!("ocr_failed: {error}"));
                 }
                 if let Some(reason) = &pdf.ocr.fallback {
+                    if is_oom_fallback(reason) {
+                        self.render_stats.note_gpu_stats(1);
+                    }
                     p.warnings.push(format!("gpu_fallback: {reason}"));
                 }
                 let no_text = pdf.pages.iter().filter(|p| p.scanned && !p.ocr).count();

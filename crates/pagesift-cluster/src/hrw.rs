@@ -11,10 +11,15 @@
 //! `h` 用 SplitMix64 的终结器混合站点键与成员键（成员键是成员 id 的 BLAKE3 摘要前 8 字节），
 //! 网关与工人用同一个函数，算出的归属一致。
 
+use std::collections::HashMap;
+
 use pagesift_stat::{DecodeError, Reader, Writer};
 
 use pagesift_stat::rng::splitmix64 as mix;
 
+use crate::capabilities::{
+    NodeCapabilities, TaskResourceNeed, WorkloadClass, admits, score_worker,
+};
 use crate::types::{Owner, SiteKey, WorkerId};
 
 /// 一个成员。
@@ -80,6 +85,47 @@ impl HostMap {
             .map_or(Owner::Unassigned, |w| Owner::Worker(w.clone()))
     }
 
+    /// 结合任务资源需求与在线工人能力画像选择负责人；没有满足准入条件的工人时返回 `Unassigned`。
+    pub fn owner_for(
+        &self,
+        site: SiteKey,
+        local: bool,
+        need: &TaskResourceNeed,
+        caps: &HashMap<WorkerId, NodeCapabilities>,
+    ) -> Owner {
+        if local {
+            return Owner::Local;
+        }
+        if self.members.is_empty() {
+            return Owner::Unassigned;
+        }
+        let s = mix(site.0);
+        let legacy_safe = !need.requires_gpu
+            && !need.requires_browser
+            && need.min_ram_mb == 0
+            && !matches!(
+                need.workload_class,
+                WorkloadClass::HeavyCompute | WorkloadClass::GpuOcr | WorkloadClass::BrowserRender
+            );
+        self.members
+            .iter()
+            .filter_map(|m| {
+                let eff_w = match caps.get(&m.id) {
+                    Some(nc) => {
+                        if !admits(nc, need) {
+                            return None;
+                        }
+                        score_worker(nc, need, m.weight, nc.rtt_ms_estimate)
+                    }
+                    None if legacy_safe => m.weight,
+                    None => return None,
+                };
+                Some((score_weight(s, m, eff_w), m))
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0).then_with(|| b.1.id.cmp(&a.1.id)))
+            .map_or(Owner::Unassigned, |(_, m)| Owner::Worker(m.id.clone()))
+    }
+
     /// 从 `self` 换到 `next` 时换了负责人的站点：`(站点, 旧负责人, 新负责人)`。
     pub fn moved(
         &self,
@@ -120,11 +166,15 @@ impl HostMap {
 
 /// `w / (−ln u)`，`u ∈ (0,1)` 由混合后的高 53 位得到（取格点中点，避开 0 和 1）。
 fn score(site_mix: u64, m: &Member) -> f64 {
+    score_weight(site_mix, m, m.weight)
+}
+
+fn score_weight(site_mix: u64, m: &Member, weight: f64) -> f64 {
     // [协议] IEEE 754 双精度有 53 位有效数字，64 − 53 = 11 位右移后恰好能精确表示
     const MANTISSA: u32 = 53;
     let h = mix(site_mix ^ m.key) >> (u64::BITS - MANTISSA);
     let u = (h as f64 + 0.5) / (1u64 << MANTISSA) as f64;
-    m.weight / -u.ln()
+    weight / -u.ln()
 }
 
 #[cfg(test)]
@@ -199,5 +249,110 @@ mod tests {
         let back = HostMap::decode(&mut Reader::new(w.as_slice())).unwrap();
         assert_eq!(back, m);
         assert!(HostMap::default().owner(SiteKey(1)).is_none());
+    }
+
+    #[test]
+    fn owner_for_routes_heterogeneous_workloads_and_protects_edge_nodes() {
+        use crate::capabilities::{
+            GpuCapability, IsaFlags, RuntimeMode, TaskResourceNeed, WorkloadClass,
+        };
+
+        let edge_id = WorkerId::new("oracle-tokyo");
+        let compute_id = WorkerId::new("aiseek-main");
+        let gpu_id = WorkerId::new("colab-t4");
+
+        let map = HostMap::new(
+            1,
+            [
+                (edge_id.clone(), 2.0),
+                (compute_id.clone(), 8.0),
+                (gpu_id.clone(), 4.0),
+            ],
+        );
+
+        let mut caps = HashMap::new();
+        caps.insert(
+            edge_id.clone(),
+            NodeCapabilities {
+                node_id: "oracle-tokyo".into(),
+                mode: RuntimeMode::Server,
+                vcpus: 1,
+                isa_flags: IsaFlags::AVX2,
+                total_ram_mb: 900,
+                avail_ram_mb: 550,
+                has_local_browser: true,
+                rtt_ms_estimate: 10,
+                ..Default::default()
+            },
+        );
+        caps.insert(
+            compute_id.clone(),
+            NodeCapabilities {
+                node_id: "aiseek-main".into(),
+                mode: RuntimeMode::Server,
+                vcpus: 16,
+                isa_flags: IsaFlags::AVX2 | IsaFlags::AVX512F,
+                total_ram_mb: 32768,
+                avail_ram_mb: 24576,
+                has_local_browser: true,
+                rtt_ms_estimate: 30,
+                ..Default::default()
+            },
+        );
+        caps.insert(
+            gpu_id.clone(),
+            NodeCapabilities {
+                node_id: "colab-t4".into(),
+                mode: RuntimeMode::Server,
+                vcpus: 4,
+                isa_flags: IsaFlags::AVX2,
+                total_ram_mb: 12288,
+                avail_ram_mb: 10240,
+                gpu: Some(GpuCapability {
+                    model: "Tesla T4".into(),
+                    vram_mb: 15360,
+                }),
+                has_local_browser: false,
+                rtt_ms_estimate: 80,
+                ..Default::default()
+            },
+        );
+
+        let gpu_need = TaskResourceNeed {
+            min_ram_mb: 512,
+            requires_gpu: true,
+            min_vram_mb: 8192,
+            workload_class: WorkloadClass::GpuOcr,
+            ..Default::default()
+        };
+        for s in 0..50 {
+            assert_eq!(
+                map.owner_for(SiteKey(s), false, &gpu_need, &caps),
+                Owner::Worker(gpu_id.clone())
+            );
+        }
+
+        let browser_need = TaskResourceNeed {
+            min_ram_mb: 768,
+            requires_browser: true,
+            workload_class: WorkloadClass::BrowserRender,
+            ..Default::default()
+        };
+        for s in 0..50 {
+            assert_eq!(
+                map.owner_for(SiteKey(s), false, &browser_need, &caps),
+                Owner::Worker(compute_id.clone())
+            );
+        }
+
+        let impossible_need = TaskResourceNeed {
+            min_ram_mb: 65536,
+            workload_class: WorkloadClass::HeavyCompute,
+            ..Default::default()
+        };
+        assert_eq!(
+            map.owner_for(SiteKey(1), false, &impossible_need, &caps),
+            Owner::Unassigned
+        );
     }
 }

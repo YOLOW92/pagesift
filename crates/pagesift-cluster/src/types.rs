@@ -9,6 +9,8 @@ use std::time::Duration;
 pub use pagesift_stat::decide::{Cost as Resources, Resource};
 pub use pagesift_stat::table::Scope;
 
+use crate::capabilities::TaskResourceNeed;
+
 /// 工人的稳定标识（配置给出，重启不变）：HRW 用它算站点归属，令牌按它登记。
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct WorkerId(Arc<str>);
@@ -64,7 +66,17 @@ pub struct Task {
     pub timeout: Duration,
     /// 预计占用的四种资源，拉取时与工人报告的可用量比较。
     pub need: Resources,
+    /// 异构硬件调度所需的资源画像（内存/ISA/GPU/浏览器/负载类型）。
+    pub resource_need: TaskResourceNeed,
     pub body: Vec<u8>,
+}
+
+impl Task {
+    #[must_use]
+    pub fn with_resource_need(mut self, resource_need: TaskResourceNeed) -> Self {
+        self.resource_need = resource_need;
+        self
+    }
 }
 
 /// 协调端本地单调时钟上的时刻（毫秒，见 [`crate::clock`]）。

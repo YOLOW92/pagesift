@@ -1,0 +1,146 @@
+{
+  "states": {
+    "Done": {
+      "goal": "Verify all three Alpha/Beta source endpoints and return grounded summary",
+      "mode": "one_shot",
+      "routingMode": "Native",
+      "allowedHosts": ["127.0.0.1"],
+      "allowedTools": ["network.scrape", "context.search", "compute.calc", "resolve.check"],
+      "hardConstraints": {
+        "requireVerification": true,
+        "allowNetworkAcquisition": true
+      }
+    },
+    "Partial": {
+      "goal": "Verify all three required endpoints including missing /t3",
+      "mode": "one_shot",
+      "routingMode": "Native",
+      "allowedHosts": ["127.0.0.1"],
+      "allowedTools": ["network.scrape", "context.search", "resolve.check"],
+      "hardConstraints": {
+        "requireAllSubgoals": true,
+        "allowNetworkAcquisition": true
+      }
+    },
+    "Unknown": {
+      "goal": "Report ZetaQuantumCorp 2025 revenue",
+      "mode": "one_shot",
+      "routingMode": "Native",
+      "allowedHosts": [],
+      "allowedTools": ["context.search", "resolve.check"],
+      "hardConstraints": {
+        "allowNetworkAcquisition": false
+      }
+    },
+    "Conflict": {
+      "goal": "Determine authoritative Widget X price across independent sources",
+      "mode": "one_shot",
+      "routingMode": "Native",
+      "allowedHosts": ["127.0.0.1"],
+      "allowedTools": ["network.scrape", "context.search", "resolve.check"],
+      "hardConstraints": {
+        "preserveConflicts": true,
+        "allowNetworkAcquisition": true
+      }
+    },
+    "Blocked": {
+      "goal": "Fetch restricted endpoint blocked by robots.txt or host whitelist",
+      "mode": "one_shot",
+      "routingMode": "Native",
+      "allowedHosts": ["public.invalid"],
+      "allowedTools": ["network.scrape", "context.search"],
+      "hardConstraints": {
+        "respectRobotsTxt": true,
+        "allowNetworkAcquisition": true
+      }
+    },
+    "Budget": {
+      "goal": "Collect five target pages under strict two-request budget",
+      "mode": "one_shot",
+      "routingMode": "Native",
+      "allowedHosts": ["127.0.0.1"],
+      "allowedTools": ["network.scrape", "context.search"],
+      "budget": {
+        "maxRequests": 2,
+        "maxModelCalls": 0,
+        "maxCredits": 2
+      }
+    },
+    "Review": {
+      "goal": "Assess ambiguous distributor rebate clause and flag for human sign-off",
+      "mode": "one_shot",
+      "routingMode": "Native",
+      "allowedHosts": ["127.0.0.1"],
+      "allowedTools": ["network.scrape", "context.search", "resolve.check"],
+      "hardConstraints": {
+        "requireHumanReview": true,
+        "allowNetworkAcquisition": true
+      }
+    },
+    "Waiting": {
+      "goal": "Continuously monitor watch target for delta changes",
+      "mode": "continuous",
+      "live": true,
+      "routingMode": "Native",
+      "allowedHosts": ["127.0.0.1"],
+      "allowedTools": ["network.scrape", "context.search", "resolve.check"]
+    }
+  },
+  "orthogonalMultiSubgoal": {
+    "goal": "Execute three orthogonal subgoals with isolated outcome tracking",
+    "mode": "one_shot",
+    "routingMode": "Native",
+    "allowedHosts": ["127.0.0.1"],
+    "allowedTools": ["network.scrape", "context.search", "resolve.check"],
+    "subGoals": [
+      {
+        "id": "sub1",
+        "goal": "Fetch /ok and verify Alpha Q3 revenue is $135M",
+        "budget": { "maxRequests": 2 }
+      },
+      {
+        "id": "sub2",
+        "goal": "Compare conflicting Widget X prices from /c1 and /c2",
+        "budget": { "maxRequests": 2 }
+      },
+      {
+        "id": "sub3",
+        "goal": "Fetch /b1, /b2, and /b3 under maxRequests=1",
+        "budget": { "maxRequests": 1 }
+      }
+    ]
+  },
+  "invalidContracts": [
+    {
+      "name": "empty_goal",
+      "payload": {
+        "goal": "",
+        "mode": "one_shot"
+      }
+    },
+    {
+      "name": "negative_budget",
+      "payload": {
+        "goal": "Check Alpha revenue",
+        "mode": "one_shot",
+        "budget": { "maxRequests": -1 }
+      }
+    },
+    {
+      "name": "malformed_allowed_hosts",
+      "payload": {
+        "goal": "Check Alpha revenue",
+        "mode": "one_shot",
+        "allowedHosts": ["invalid host!!///"]
+      }
+    },
+    {
+      "name": "invalid_mode_and_contradictory_zero_cap",
+      "payload": {
+        "goal": "Check Alpha revenue",
+        "mode": "invalid_mode",
+        "budget": { "maxRequests": 0, "maxCredits": -5 }
+      }
+    }
+  ]
+}

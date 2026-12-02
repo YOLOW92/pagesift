@@ -1,0 +1,278 @@
+version: "3.8"
+
+# 拓扑 3：多服务器 Docker Swarm 自适应异构集群编排
+# 部署方法见 docker/scripts/deploy-swarm.sh 与 docker/README.md
+
+networks:
+  pagesift-mesh:
+    driver: overlay
+    attachable: true
+    driver_opts:
+      encrypted: "true"
+
+secrets:
+  pagesift_api_keys:
+    external: true
+  pagesift_cluster_worker_token:
+    external: true
+
+configs:
+  pagesift_gateway_toml:
+    file: ./configs/gateway.toml
+  pagesift_standby_toml:
+    file: ./configs/standby.toml
+  pagesift_worker_compute_toml:
+    file: ./configs/worker-compute.toml
+  pagesift_worker_edge_toml:
+    file: ./configs/worker-edge.toml
+  pagesift_worker_gpu_toml:
+    file: ./configs/worker-gpu.toml
+
+volumes:
+  pagesift_gateway_data:
+  pagesift_standby_data:
+  pagesift_worker_data:
+
+services:
+  gateway:
+    image: ${PAGESIFT_IMAGE:-pagesift:latest}
+    command:
+      - serve
+      - --mode
+      - server
+      - --role
+      - gateway
+      - --host
+      - 0.0.0.0
+      - --port
+      - "3002"
+      - --config
+      - /etc/pagesift/pagesift.toml
+    ports:
+      - target: 3002
+        published: 3002
+        mode: host
+      - target: 7700
+        published: 7700
+        mode: host
+    environment:
+      PAGESIFT_LOG: info
+      PAGESIFT_LOG_FORMAT: json
+      PAGESIFT_API_KEYS_FILE: /run/secrets/pagesift_api_keys
+      PAGESIFT_GPU: "off"
+      CUDA_VISIBLE_DEVICES: ""
+    secrets:
+      - pagesift_api_keys
+    configs:
+      - source: pagesift_gateway_toml
+        target: /etc/pagesift/pagesift.toml
+    volumes:
+      - pagesift_gateway_data:/data
+    networks:
+      - pagesift-mesh
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3002/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
+          - node.labels.tier != edge
+      resources:
+        reservations:
+          memory: 512M
+        limits:
+          memory: 2048M
+      restart_policy:
+        condition: on-failure
+
+  standby:
+    image: ${PAGESIFT_IMAGE:-pagesift:latest}
+    command:
+      - serve
+      - --mode
+      - server
+      - --role
+      - standby
+      - --host
+      - 0.0.0.0
+      - --port
+      - "3002"
+      - --config
+      - /etc/pagesift/pagesift.toml
+    environment:
+      PAGESIFT_LOG: info
+      PAGESIFT_LOG_FORMAT: json
+      PAGESIFT_API_KEYS_FILE: /run/secrets/pagesift_api_keys
+      PAGESIFT_CLUSTER_TOKEN_FILE: /run/secrets/pagesift_cluster_worker_token
+      PAGESIFT_GPU: "off"
+      CUDA_VISIBLE_DEVICES: ""
+    secrets:
+      - pagesift_api_keys
+      - pagesift_cluster_worker_token
+    configs:
+      - source: pagesift_standby_toml
+        target: /etc/pagesift/pagesift.toml
+    volumes:
+      - pagesift_standby_data:/data
+    networks:
+      - pagesift-mesh
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthcheck.sh"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    deploy:
+      replicas: ${PAGESIFT_STANDBY_REPLICAS:-0}
+      placement:
+        constraints:
+          - node.labels.tier != edge
+          - node.labels.pagesift.standby == true
+      resources:
+        reservations:
+          memory: 256M
+        limits:
+          memory: 2048M
+      restart_policy:
+        condition: on-failure
+
+  worker-compute:
+    image: ${PAGESIFT_IMAGE:-pagesift:latest}
+    command:
+      - serve
+      - --mode
+      - server
+      - --role
+      - worker
+      - --config
+      - /etc/pagesift/pagesift.toml
+    environment:
+      PAGESIFT_LOG: info
+      PAGESIFT_LOG_FORMAT: json
+      PAGESIFT_CLUSTER_TOKEN_FILE: /run/secrets/pagesift_cluster_worker_token
+      PAGESIFT_REGION: ${PAGESIFT_REGION:-compute}
+      PAGESIFT_GPU: "off"
+      CUDA_VISIBLE_DEVICES: ""
+    secrets:
+      - pagesift_cluster_worker_token
+    configs:
+      - source: pagesift_worker_compute_toml
+        target: /etc/pagesift/pagesift.toml
+    volumes:
+      - pagesift_worker_data:/data
+    networks:
+      - pagesift-mesh
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthcheck.sh"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    deploy:
+      mode: replicated
+      replicas: ${PAGESIFT_COMPUTE_REPLICAS:-1}
+      placement:
+        constraints:
+          - node.labels.tier != edge
+      resources:
+        reservations:
+          memory: 1024M
+        limits:
+          memory: 4096M
+      restart_policy:
+        condition: on-failure
+
+  worker-edge:
+    image: ${PAGESIFT_IMAGE:-pagesift:latest}
+    command:
+      - serve
+      - --mode
+      - server
+      - --role
+      - worker
+      - --config
+      - /etc/pagesift/pagesift.toml
+    environment:
+      PAGESIFT_LOG: info
+      PAGESIFT_LOG_FORMAT: json
+      PAGESIFT_CLUSTER_TOKEN_FILE: /run/secrets/pagesift_cluster_worker_token
+      PAGESIFT_REGION: ${PAGESIFT_REGION:-edge}
+      PAGESIFT_GPU: "off"
+      CUDA_VISIBLE_DEVICES: ""
+    secrets:
+      - pagesift_cluster_worker_token
+    configs:
+      - source: pagesift_worker_edge_toml
+        target: /etc/pagesift/pagesift.toml
+    volumes:
+      - pagesift_worker_data:/data
+    networks:
+      - pagesift-mesh
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthcheck.sh"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    deploy:
+      mode: global
+      placement:
+        constraints:
+          - node.labels.tier == edge
+      resources:
+        reservations:
+          memory: 128M
+        limits:
+          memory: 512M
+      restart_policy:
+        condition: on-failure
+
+  worker-gpu:
+    image: ${PAGESIFT_IMAGE:-pagesift:latest}
+    command:
+      - serve
+      - --mode
+      - server
+      - --role
+      - worker
+      - --config
+      - /etc/pagesift/pagesift.toml
+    environment:
+      PAGESIFT_LOG: info
+      PAGESIFT_LOG_FORMAT: json
+      PAGESIFT_CLUSTER_TOKEN_FILE: /run/secrets/pagesift_cluster_worker_token
+      PAGESIFT_REGION: ${PAGESIFT_REGION:-gpu}
+      PAGESIFT_GPU: auto
+    secrets:
+      - pagesift_cluster_worker_token
+    configs:
+      - source: pagesift_worker_gpu_toml
+        target: /etc/pagesift/pagesift.toml
+    volumes:
+      - pagesift_worker_data:/data
+    networks:
+      - pagesift-mesh
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/healthcheck.sh"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    deploy:
+      replicas: ${PAGESIFT_GPU_REPLICAS:-0}
+      placement:
+        constraints:
+          - node.labels.gpu == true
+          - node.labels.tier != edge
+      resources:
+        reservations:
+          memory: 1024M
+        limits:
+          memory: 8192M
+      restart_policy:
+        condition: on-failure

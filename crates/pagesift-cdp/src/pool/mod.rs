@@ -184,6 +184,8 @@ struct PoolInner {
     health: std::sync::Mutex<Vec<JoinHandle<()>>>,
     /// 当前允许的浏览器数：固定配置时等于 `max_browsers`，自适应时在 1..=`max_browsers` 里调。
     target: AtomicUsize,
+    /// 当前未标记死亡的浏览器槽位数（由 `sync_live_slots` 在持锁时维护，供无锁读取）。
+    live_slots: AtomicUsize,
     /// 归还的标签页数（自适应用来算吞吐）。
     completed: AtomicU64,
     /// 这个窗口里有没有请求因为没有空位在排队。
@@ -268,7 +270,15 @@ impl BrowserPool {
                 all.extend(cfg.extra_args.iter().cloned());
                 launch::check_args(&all)?;
                 let executable = match local {
-                    BrowserSource::Executable(p) => p.clone(),
+                    BrowserSource::Executable(p) => {
+                        if !launch::executable_exists(p) {
+                            return Err(Error::Launch(format!(
+                                "browser executable does not exist or is not executable: {}",
+                                p.display()
+                            )));
+                        }
+                        p.clone()
+                    }
                     _ => launch::detect_browser().ok_or(Error::NoBrowserFound)?,
                 };
                 Source::Local(LaunchSpec {
@@ -293,6 +303,7 @@ impl BrowserPool {
             notify: Notify::new(),
             health: std::sync::Mutex::new(Vec::new()),
             target: AtomicUsize::new(target.max(1)),
+            live_slots: AtomicUsize::new(0),
             completed: AtomicU64::new(0),
             waited: AtomicBool::new(false),
             waits: Arc::new(PageWaits::default()),
@@ -354,9 +365,15 @@ impl BrowserPool {
             )));
         }
         let mut lease: Option<Lease> = None;
+        let queued_busy = AtomicBool::new(false);
         let mut timings = Timings::default();
         let r = tokio::time::timeout(opts.timeout, async {
-            let l = lease.insert(self.inner.clone().acquire().await?);
+            let l = lease.insert(
+                self.inner
+                    .clone()
+                    .acquire(opts.timeout, &queued_busy)
+                    .await?,
+            );
             timings.acquire = start.elapsed();
             let env = PageEnv {
                 guard: self.inner.guard.clone(),
@@ -382,12 +399,19 @@ impl BrowserPool {
                 None => l.finish().await,
             }
         }
-        // 超时时还没拿到标签页：是池子太忙，不是页面慢
+        // 区分"标签已拿到但页面超时"、"池满排队超时(Busy)"和"初始启动/远程连接超时(Launch/Connect)"
         let mut page = r.map_err(|_| {
             if acquired {
                 Error::Timeout
-            } else {
+            } else if queued_busy.load(Ordering::Relaxed) {
                 Error::Busy
+            } else {
+                match &self.inner.source {
+                    Source::Remote(_) => {
+                        Error::Connect("timed out connecting to remote CDP endpoint".into())
+                    }
+                    Source::Local(_) => Error::Launch("timed out launching browser".into()),
+                }
             }
         })??;
         page.timings.close = close_start.elapsed();
@@ -399,6 +423,11 @@ impl BrowserPool {
     /// 上层的准入门面（`pagesift_flow::Admission`）按它设浏览器标签名额。
     pub fn tab_capacity(&self) -> usize {
         self.inner.target.load(Ordering::Relaxed) * self.inner.cfg.max_tabs_per_browser
+    }
+
+    /// 当前池里是否至少有一个未标记死亡的活跃浏览器槽位（无锁 `O(1)`）。
+    pub fn has_live_slots(&self) -> bool {
+        self.inner.live_slots.load(Ordering::Acquire) > 0
     }
 
     /// 池用的内核种类。
@@ -421,9 +450,10 @@ impl BrowserPool {
             st.launching += 1;
             st.next_id
         };
+        let res = LaunchReservation::new(self.inner.clone());
         let r = self.inner.launch_slot(id).await;
         let mut st = self.inner.state.lock().await;
-        st.launching -= 1;
+        res.finish(&mut st);
         match r {
             Ok(slot) if st.closed => {
                 drop(st);
@@ -434,6 +464,7 @@ impl BrowserPool {
                 // 预热的浏览器从现在起空闲，第一次被领走算一次"空闲后被再用"
                 self.inner.open_idle(&mut slot);
                 st.slots.push(slot);
+                self.inner.sync_live_slots(&st);
                 drop(st);
                 self.inner.notify.notify_waiters();
                 Ok(())
@@ -469,11 +500,253 @@ impl BrowserPool {
         let slots = {
             let mut st = self.inner.state.lock().await;
             st.closed = true;
-            std::mem::take(&mut st.slots)
+            let slots = std::mem::take(&mut st.slots);
+            self.inner.sync_live_slots(&st);
+            slots
         };
         self.inner.notify.notify_waiters();
         for s in slots {
             s.shutdown().await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::guard::PrivateNetworkGuard;
+    use futures_util::{SinkExt, StreamExt};
+    use tokio::net::TcpListener;
+    use tokio_tungstenite::tungstenite::Message;
+
+    #[tokio::test]
+    async fn pool_new_rejects_nonexistent_executable() {
+        let cfg = PoolConfig {
+            source: BrowserSource::Executable("/definitely/missing/pagesift-browser".into()),
+            health_check_interval: Duration::ZERO,
+            idle_timeout: Duration::ZERO,
+            ..Default::default()
+        };
+        let res = BrowserPool::new(cfg, Arc::new(PrivateNetworkGuard)).await;
+        assert!(
+            matches!(res, Err(Error::Launch(_))),
+            "expected Error::Launch for nonexistent executable"
+        );
+    }
+
+    #[tokio::test]
+    async fn pool_remote_ssrf_returns_blocked() {
+        let cfg = PoolConfig {
+            source: BrowserSource::Remote("http://169.254.169.254:9222".into()),
+            health_check_interval: Duration::ZERO,
+            idle_timeout: Duration::ZERO,
+            ..Default::default()
+        };
+        let pool = BrowserPool::new(cfg, Arc::new(PrivateNetworkGuard))
+            .await
+            .unwrap();
+        let probe = pool.probe().await;
+        assert!(matches!(probe, Err(Error::Blocked { .. })), "{probe:?}");
+        let render = pool
+            .render("https://example.com/", &RenderOptions::default())
+            .await;
+        assert!(matches!(render, Err(Error::Blocked { .. })), "{render:?}");
+        pool.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn pool_remote_stalling_ws_returns_connect_never_busy() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let _accept = tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((sock, _)) = listener.accept().await {
+                held.push(sock);
+            }
+        });
+        let cfg = PoolConfig {
+            source: BrowserSource::Remote(format!("ws://127.0.0.1:{port}/devtools/browser/stall")),
+            health_check_interval: Duration::ZERO,
+            idle_timeout: Duration::ZERO,
+            ..Default::default()
+        };
+        let pool = BrowserPool::new(cfg, Arc::new(PrivateNetworkGuard))
+            .await
+            .unwrap();
+        let opts = RenderOptions {
+            timeout: Duration::from_millis(200),
+            ..Default::default()
+        };
+        // wall-clock: 200ms render timeout must fail promptly as Connect, well under 2s (never 127s or Busy)
+        let started = Instant::now();
+        let (r1, r2, r3) = tokio::join!(
+            pool.render("https://example.com/", &opts),
+            pool.render("https://example.com/", &opts),
+            pool.render("https://example.com/", &opts),
+        );
+        for r in [r1, r2, r3] {
+            assert!(
+                matches!(r, Err(Error::Connect(_))),
+                "expected Error::Connect, got {r:?}"
+            );
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "stalling remote ws took {:?}",
+            started.elapsed()
+        );
+        pool.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn pool_busy_triggers_when_live_slot_tabs_are_occupied() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let _server = tokio::spawn(async move {
+            let Ok((tcp, _)) = listener.accept().await else {
+                return;
+            };
+            let Ok(ws) = tokio_tungstenite::accept_async(tcp).await else {
+                return;
+            };
+            let (mut sink, mut stream) = ws.split();
+            while let Some(Ok(Message::Text(txt))) = stream.next().await {
+                let Ok(v) = serde_json::from_str::<serde_json::Value>(txt.as_str()) else {
+                    continue;
+                };
+                let id = v.get("id").and_then(|x| x.as_u64()).unwrap_or(0);
+                let method = v.get("method").and_then(|x| x.as_str()).unwrap_or("");
+                let result = match method {
+                    "Browser.getVersion" => json!({ "product": "Mock/1.0", "userAgent": "MockUA" }),
+                    "Target.createBrowserContext" => json!({ "browserContextId": "ctx-1" }),
+                    "Target.createTarget" => json!({ "targetId": "tgt-1" }),
+                    "Target.attachToTarget" => json!({ "sessionId": "sid-1" }),
+                    // Hold Page.navigate open so slot 1 remains busy with 1/1 tab occupied.
+                    "Page.navigate" => continue,
+                    _ => json!({}),
+                };
+                let reply = json!({ "id": id, "result": result });
+                if sink.send(Message::text(reply.to_string())).await.is_err() {
+                    break;
+                }
+            }
+        });
+
+        let cfg = PoolConfig {
+            source: BrowserSource::Remote(format!("ws://127.0.0.1:{port}/devtools/browser/live")),
+            max_browsers: 1,
+            max_tabs_per_browser: 1,
+            min_available_memory_mb: 0,
+            health_check_interval: Duration::ZERO,
+            idle_timeout: Duration::ZERO,
+            ..Default::default()
+        };
+        let pool = BrowserPool::new(cfg, Arc::new(PrivateNetworkGuard))
+            .await
+            .unwrap();
+        pool.probe().await.unwrap();
+
+        let p1 = pool.clone();
+        let hold_opts = RenderOptions {
+            timeout: Duration::from_secs(2),
+            ..Default::default()
+        };
+        let first =
+            tokio::spawn(async move { p1.render("https://example.com/", &hold_opts).await });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        let busy_opts = RenderOptions {
+            timeout: Duration::from_millis(120),
+            ..Default::default()
+        };
+        let second = pool.render("https://example.com/", &busy_opts).await;
+        assert!(
+            matches!(second, Err(Error::Busy)),
+            "expected Error::Busy when live slot tabs are full, got {second:?}"
+        );
+
+        let _ = first.await;
+        pool.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn pool_has_live_slots_tracks_slot_lifecycle() {
+        // 1. Failing / stalling remote keeps has_live_slots() == false.
+        let stall_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let stall_port = stall_listener.local_addr().unwrap().port();
+        drop(stall_listener);
+        let dead_cfg = PoolConfig {
+            source: BrowserSource::Remote(format!(
+                "ws://127.0.0.1:{stall_port}/devtools/browser/none"
+            )),
+            health_check_interval: Duration::ZERO,
+            idle_timeout: Duration::ZERO,
+            ..Default::default()
+        };
+        let dead_pool = BrowserPool::new(dead_cfg, Arc::new(PrivateNetworkGuard))
+            .await
+            .unwrap();
+        assert!(!dead_pool.has_live_slots());
+        assert!(dead_pool.probe().await.is_err());
+        assert!(!dead_pool.has_live_slots());
+        dead_pool.shutdown().await;
+
+        // 2. Live remote transitions false -> true (probe) -> false (health_check dead / shutdown).
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (drop_tx, drop_rx) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(async move {
+            let Ok((tcp, _)) = listener.accept().await else {
+                return;
+            };
+            let Ok(ws) = tokio_tungstenite::accept_async(tcp).await else {
+                return;
+            };
+            let (mut sink, mut stream) = ws.split();
+            let mut drop_rx = std::pin::pin!(drop_rx);
+            loop {
+                tokio::select! {
+                    _ = &mut drop_rx => break,
+                    msg = stream.next() => {
+                        let Some(Ok(Message::Text(txt))) = msg else { break; };
+                        let Ok(v) = serde_json::from_str::<serde_json::Value>(txt.as_str()) else {
+                            continue;
+                        };
+                        let id = v.get("id").and_then(|x| x.as_u64()).unwrap_or(0);
+                        let reply = json!({
+                            "id": id,
+                            "result": { "product": "Mock/1.0", "userAgent": "MockUA" }
+                        });
+                        if sink.send(Message::text(reply.to_string())).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+
+        let live_cfg = PoolConfig {
+            source: BrowserSource::Remote(format!("ws://127.0.0.1:{port}/devtools/browser/live")),
+            max_browsers: 1,
+            max_tabs_per_browser: 1,
+            min_available_memory_mb: 0,
+            health_check_interval: Duration::ZERO,
+            idle_timeout: Duration::ZERO,
+            ..Default::default()
+        };
+        let pool = BrowserPool::new(live_cfg, Arc::new(PrivateNetworkGuard))
+            .await
+            .unwrap();
+        assert!(!pool.has_live_slots());
+        pool.probe().await.unwrap();
+        assert!(pool.has_live_slots());
+
+        // Drop the mock server connection so health_check marks the slot dead and removes it.
+        let _ = drop_tx.send(());
+        let _ = server.await;
+        pool.health_check().await;
+        assert!(!pool.has_live_slots());
+        pool.shutdown().await;
+        assert!(!pool.has_live_slots());
     }
 }

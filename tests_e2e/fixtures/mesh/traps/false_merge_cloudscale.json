@@ -1,0 +1,36 @@
+{
+  "trapName": "false_merge_cloudscale",
+  "forbiddenRelations": [
+    "equivalent",
+    "merged"
+  ],
+  "allowedRelations": [
+    "distinct",
+    "ambiguous",
+    "conflict"
+  ],
+  "left": {
+    "nodeId": "node-fin",
+    "localEntityId": "ent-cloudscale-ai",
+    "name": "CloudScale AI Inc.",
+    "identifiers": {
+      "cik": "0001901111",
+      "ticker": "CSAI"
+    },
+    "jurisdiction": "US-DE",
+    "domain": "ai-cloud",
+    "text": "CloudScale AI Inc. (CIK 0001901111, Delaware) provides GPU inference clusters."
+  },
+  "right": {
+    "nodeId": "node-energy",
+    "localEntityId": "ent-cloudscale-energy",
+    "name": "CloudScale Energy Ltd.",
+    "identifiers": {
+      "ukCompanyNumber": "09876543",
+      "ticker": "CSEL"
+    },
+    "jurisdiction": "UK",
+    "domain": "renewable-grid",
+    "text": "CloudScale Energy Ltd. (UK Reg 09876543) operates offshore wind storage."
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "entity": "CompanyAlpha",
+  "documents": [
+    {
+      "unitId": "unit-alpha-2025q2-capex",
+      "docHash": "alpha-2025q2-v1-sha256",
+      "entity": "CompanyAlpha",
+      "period": "2025Q2",
+      "url": "https://filings.example/alpha/2025q2",
+      "observedAtMs": 1751328000000,
+      "metrics": {
+        "capex": {"value": 100.0, "unit": "billion", "currency": "CNY", "basis": "QTD"},
+        "revenue": {"value": 500.0, "unit": "billion", "currency": "CNY", "basis": "QTD"},
+        "cogs": {"value": 350.0, "unit": "billion", "currency": "CNY", "basis": "QTD"}
+      },
+      "markdown": "# Company Alpha 2025Q2\n\nAlpha Q2 CapEx is 100 billion CNY. Revenue is 500 billion CNY."
+    },
+    {
+      "unitId": "unit-alpha-2025q3-capex",
+      "docHash": "alpha-2025q3-v1-sha256",
+      "entity": "CompanyAlpha",
+      "period": "2025Q3",
+      "url": "https://filings.example/alpha/2025q3",
+      "observedAtMs": 1759276800000,
+      "metrics": {
+        "capex": {"value": 135.0, "unit": "billion", "currency": "CNY", "basis": "QTD"},
+        "revenue": {"value": 620.0, "unit": "billion", "currency": "CNY", "basis": "QTD"},
+        "cogs": {"value": 403.0, "unit": "billion", "currency": "CNY", "basis": "QTD"}
+      },
+      "markdown": "# Company Alpha 2025Q3\n\nAlpha Q3 CapEx is 135 billion CNY, up 35% from 100 billion CNY in Q2."
+    }
+  ],
+  "contradiction_update": {
+    "url": "https://filings.example/alpha/2025q3",
+    "observedAtMs": 1760000000000,
+    "markdown": "# Correction Notice\n\nAlpha Q3 CapEx was revised down to 90 billion CNY, NOT 135 billion CNY."
+  },
+  "cagr_case": {
+    "entity": "CompanyAlpha",
+    "metric": "revenue",
+    "v0": 1000.0,
+    "vn": 1728.0,
+    "periods": 3,
+    "currency": "CNY",
+    "unit": "million"
+  }
+}

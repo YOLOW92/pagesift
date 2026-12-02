@@ -13,11 +13,11 @@ use crate::context::unit_scan::extract_table_primary_keys;
 use crate::context::uot::SparseCostEdge;
 
 // [策略] 每个未匹配单元最多向 8 个最高词法重叠的新单元连边，彻底杜绝 O(N*M) 全量代价矩阵
-pub(super) const MAX_CANDIDATES_PER_UNIT: usize = 8;
+pub(crate) const MAX_CANDIDATES_PER_UNIT: usize = 8;
 // [推导] 允许有效配对的最大综合距离上界（超过 0.72 即相似度 < 0.28 时拒绝建立伪继承关系）
-pub(super) const MAX_ACCEPTABLE_COST: f64 = 0.72;
+pub(crate) const MAX_ACCEPTABLE_COST: f64 = 0.72;
 
-pub(super) fn build_pruned_edges(
+pub(crate) fn build_pruned_edges(
     prev_live: &[KnowledgeUnit],
     fresh: &[KnowledgeUnit],
     sub_old: &[usize],
@@ -78,7 +78,7 @@ fn pair_cost(
     Some((1.0 - combined_sim).clamp(0.0, 1.0))
 }
 
-pub(super) fn has_entity_conflict(old_u: &KnowledgeUnit, new_u: &KnowledgeUnit) -> bool {
+pub(crate) fn has_entity_conflict(old_u: &KnowledgeUnit, new_u: &KnowledgeUnit) -> bool {
     // 1. Explicit SubjectKey conflict
     if let (Some(sa), Some(sb)) = (&old_u.subject_key, &new_u.subject_key)
         && sa.key != sb.key
@@ -187,7 +187,7 @@ fn sorted_prefixed_disjoint(a: &[String], b: &[String], prefix: &str) -> bool {
     true
 }
 
-pub(super) fn is_true_content_split(
+pub(crate) fn is_true_content_split(
     parent: &KnowledgeUnit,
     parent_feat: &LexicalFeatures,
     fresh: &[KnowledgeUnit],
@@ -226,34 +226,75 @@ pub(super) fn is_true_content_split(
     total_child_tokens * 2 >= parent.tokens
 }
 
-pub(super) fn is_true_content_merge(
+pub(crate) fn is_true_content_merge(
     prev_live: &[KnowledgeUnit],
     merged: &KnowledgeUnit,
+    merged_feat: &LexicalFeatures,
     sub_old: &[usize],
     sub_o_feats: &[LexicalFeatures],
     parents: &[(usize, f64)],
 ) -> bool {
-    if parents.len() >= 2 {
-        for p in 0..parents.len() {
-            for q in (p + 1)..parents.len() {
-                let fp = &sub_o_feats[parents[p].0];
-                let fq = &sub_o_feats[parents[q].0];
-                let sibling_sim = lexical_jaccard(&fp.term_freqs, &fq.term_freqs);
-                // [策略] 若任意两个旧分支自身词法重叠 > 0.70，属于重复段落消重而非内容互补合并
-                if sibling_sim > 0.70 {
-                    return false;
-                }
+    if parents.len() < 2 {
+        return false;
+    }
+    let mut sum_parent_tokens = 0usize;
+    let mut max_parent_tokens = 0usize;
+    for &(li, _) in parents {
+        let t = prev_live[sub_old[li]].tokens;
+        sum_parent_tokens += t;
+        max_parent_tokens = max_parent_tokens.max(t);
+    }
+
+    for p in 0..parents.len() {
+        for q in (p + 1)..parents.len() {
+            let fp = &sub_o_feats[parents[p].0];
+            let fq = &sub_o_feats[parents[q].0];
+            let sibling_sim = lexical_jaccard(&fp.term_freqs, &fq.term_freqs);
+            // [策略] 若任意两个旧分支自身词法重叠 > 0.70，属于重复段落消重而非内容互补合并
+            if sibling_sim > 0.70 {
+                return false;
             }
         }
     }
-    merged.tokens * 2
-        >= parents
-            .iter()
-            .map(|&(li, _)| prev_live[sub_old[li]].tokens)
-            .sum::<usize>()
+
+    // [策略] 真实合并必须严格超过最大单亲长度并吸纳其余父单元至少 1/3 词数（且 >= 总词数 1/2），防止等长竞争替换误判为合并
+    if merged.tokens <= max_parent_tokens
+        || merged.tokens < max_parent_tokens + (sum_parent_tokens - max_parent_tokens) / 3
+        || merged.tokens * 2 < sum_parent_tokens
+    {
+        return false;
+    }
+
+    // Genuine merge must absorb distinctive (non-shared across competing parents) tokens from >= 2 parents
+    let mut contributing_parents = 0usize;
+    for (p, &(li, _)) in parents.iter().enumerate() {
+        let fp = &sub_o_feats[li];
+        let mut distinctive_total = 0usize;
+        let mut distinctive_retained = 0usize;
+        for term in fp.term_freqs.keys() {
+            let shared_with_other_parent = parents.iter().enumerate().any(|(q, &(other_li, _))| {
+                q != p && sub_o_feats[other_li].term_freqs.contains_key(term)
+            });
+            if !shared_with_other_parent {
+                distinctive_total += 1;
+                if merged_feat.term_freqs.contains_key(term) {
+                    distinctive_retained += 1;
+                }
+            }
+        }
+        // [策略] 每个参与合并的父单元需至少保留 1 个且 >= 25%（1/4）的非共享独有词项
+        if distinctive_total > 0
+            && distinctive_retained >= 1
+            && distinctive_retained * 4 >= distinctive_total
+        {
+            contributing_parents += 1;
+        }
+    }
+
+    contributing_parents >= 2
 }
 
-fn compatible_kinds(a: UnitKind, b: UnitKind) -> bool {
+pub(crate) fn compatible_kinds(a: UnitKind, b: UnitKind) -> bool {
     if a == b {
         return true;
     }

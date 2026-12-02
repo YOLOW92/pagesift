@@ -1,0 +1,33 @@
+{
+  "digestAlgorithm": "blake3",
+  "digest": "f381c8bb9e4d052325187760f6ad8eb83a45eebf66a0059acaa1c2b373aaab2b",
+  "bundle": {
+    "formatVersion": 1,
+    "bundleId": "bundle-third-party-001",
+    "issuer": "external-untrusted",
+    "trustLevel": "untrusted",
+    "verifiedByIssuerOnly": true,
+    "createdAt": "2026-01-01T00:00:00Z",
+    "documents": [
+      {
+        "docId": "doc-ext-rumor-1",
+        "url": "https://untrusted.example.invalid/rumor-1",
+        "originRoot": "https://untrusted.example.invalid/rumor-1",
+        "title": "Unverified Third-Party Rumor"
+      }
+    ],
+    "units": [
+      {
+        "unitId": "u-ext-rumor-1",
+        "text": "Unverified rumor claiming competitor acquisition closed at $50B.",
+        "claim": {
+          "subject": "CompetitorX",
+          "metric": "acquisition_price",
+          "value": 50.0,
+          "unit": "billion_USD"
+        },
+        "trustLevel": "untrusted"
+      }
+    ]
+  }
+}

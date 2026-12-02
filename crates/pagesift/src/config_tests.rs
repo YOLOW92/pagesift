@@ -366,7 +366,7 @@ fn gpu_and_ocr_sections() {
     assert_eq!(cfg.models_root().unwrap(), PathBuf::from("/m"));
     assert_eq!(
         cfg.ocr_models().unwrap().rec.repo,
-        pagesift_ocr::models::SMALL_REC.repo
+        pagesift_ocr::models::V2_REC_MULTI.repo
     );
     // 打开时组装引擎但不碰网络和模型文件；默认关
     assert!(cfg.scraper(false).unwrap().ocr.is_some());

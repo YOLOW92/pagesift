@@ -1,0 +1,40 @@
+{
+  "same_currency_multi_unit": {
+    "entity": "CompanyAlpha",
+    "metric": "capex",
+    "targetCurrency": "USD",
+    "targetUnit": "M",
+    "items": [
+      {"id": "item-1", "entity": "CompanyAlpha", "metric": "capex", "value": "100", "unit": "M", "currency": "USD", "period": "2025Q3"},
+      {"id": "item-2", "entity": "CompanyAlpha", "metric": "capex", "value": "2500", "unit": "K", "currency": "USD", "period": "2025Q3"}
+    ]
+  },
+  "multi_currency_fx": {
+    "entity": "GlobalHoldings",
+    "metric": "revenue",
+    "targetCurrency": "USD",
+    "targetUnit": "M",
+    "rateVersion": "fx-2025q3-v1",
+    "effectiveAt": "2025-09-30T23:59:59Z",
+    "fxTable": {
+      "CNY_PER_USD": "7.20",
+      "USD_PER_EUR": "1.08"
+    },
+    "items": [
+      {"id": "us-seg", "value": "100", "unit": "M", "currency": "USD", "period": "2025Q3"},
+      {"id": "cn-seg", "value": "720", "unit": "M", "currency": "CNY", "period": "2025Q3"},
+      {"id": "eu-seg", "value": "100", "unit": "M", "currency": "EUR", "period": "2025Q3"}
+    ]
+  },
+  "missing_fx_trap": {
+    "entity": "GlobalHoldings",
+    "metric": "revenue",
+    "targetCurrency": "USD",
+    "targetUnit": "unit",
+    "fxTable": {},
+    "items": [
+      {"id": "trap-usd", "value": "100", "unit": "unit", "currency": "USD", "period": "2025Q3"},
+      {"id": "trap-eur", "value": "100", "unit": "unit", "currency": "EUR", "period": "2025Q3"}
+    ]
+  }
+}

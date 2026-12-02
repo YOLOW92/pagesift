@@ -1,0 +1,41 @@
+{
+  "schema_version": "1.0",
+  "topologies": [
+    {
+      "id": "topology_1_multi_server_single_adaptive",
+      "mode": "server",
+      "roles": [
+        "gateway",
+        "standby",
+        "worker"
+      ],
+      "requires_heterogeneous_profile": true,
+      "requires_cluster_listener": true,
+      "description": "Single adaptive cluster program spanning heterogeneous hosts"
+    },
+    {
+      "id": "topology_2_multi_server_independent_single_instances",
+      "mode": "standalone",
+      "roles": [
+        "standalone"
+      ],
+      "requires_heterogeneous_profile": false,
+      "requires_cluster_listener": false,
+      "optional_mesh_federation": true,
+      "description": "Independent standalone single instances per server with optional Mesh"
+    },
+    {
+      "id": "topology_3_docker_swarm",
+      "mode": "server",
+      "stack_file": "docker/docker-stack.yml",
+      "required_roles": [
+        "gateway",
+        "worker"
+      ],
+      "edge_memory_cap_mb": 512,
+      "data_volume": "/data",
+      "zero_gpu_required": true,
+      "description": "Multi-server Docker Swarm stack with placement/memory constraints and /data volume"
+    }
+  ]
+}

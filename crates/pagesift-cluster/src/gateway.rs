@@ -16,6 +16,7 @@ use hyper::body::Incoming;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::Notify;
 
+use crate::capabilities::NodeCapabilities;
 use crate::clock::ms;
 use crate::coordinator::{BoxFuture, Coordinator, Deliver};
 use crate::frame::{Msg, WireLease};
@@ -82,6 +83,7 @@ struct Joined {
     boot: u64,
     weight: f64,
     rtt: Duration,
+    caps: Option<NodeCapabilities>,
 }
 
 struct Gw {
@@ -231,7 +233,7 @@ impl Gw {
                     boot,
                     weight,
                     rtt,
-                    ..
+                    profile,
                 },
             ))) => {
                 if said != worker {
@@ -239,11 +241,13 @@ impl Gw {
                     let _ = out.send(corr, &Msg::Ack { r });
                     return;
                 }
+                let caps = NodeCapabilities::decode_profile(&profile);
                 let hello = Joined {
                     corr,
                     boot,
                     weight,
                     rtt,
+                    caps,
                 };
                 self.serve_worker(worker, hello, reader, out).await;
             }
@@ -269,7 +273,7 @@ impl Gw {
             stop: Arc::clone(&stop),
         };
         lock(&self.sessions).insert(worker.clone(), session());
-        let map = l.join(&worker, hello.weight, hello.rtt);
+        let map = l.join_with_caps(&worker, hello.weight, hello.rtt, hello.caps.clone());
         let welcome = Msg::Welcome {
             term: l.term(),
             map: (*map).clone(),
@@ -301,7 +305,7 @@ impl Gw {
                 absent
             };
             if rejoin {
-                let map = l.join(&worker, hello.weight, hello.rtt);
+                let map = l.join_with_caps(&worker, hello.weight, hello.rtt, hello.caps.clone());
                 self.broadcast(&map);
             }
             if let Some(reply) = self.dispatch(&worker, &origin, msg) {

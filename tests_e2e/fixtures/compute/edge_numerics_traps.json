@@ -1,0 +1,38 @@
+{
+  "zero_denominators": [
+    {"numerator": 100.0, "denominator": 0, "op": "ratio"},
+    {"numerator": 50.0, "denominator": 0.0, "op": "growth_rate"},
+    {"numerator": 100.0, "denominator": 1e-18, "op": "growth_rate"}
+  ],
+  "missing_values_series": [10.0, null, 20.0, 30.0],
+  "non_finite_inputs": ["NaN", "Infinity", "-Infinity", "1e309"],
+  "large_matrix_budget": {
+    "shape": [10000, 10000],
+    "generator": "ones",
+    "dtype": "f64",
+    "memoryCapBytes": 65536
+  },
+  "regression_traps": {
+    "tiny_sample": {
+      "X": [[1.0], [2.0], [3.0]],
+      "y": [2.0, 4.0, 6.0],
+      "query_x": [2.5]
+    },
+    "collinear": {
+      "X": [[1.0, 2.0], [2.0, 4.0], [3.0, 6.0], [4.0, 8.0], [5.0, 10.0], [6.0, 12.0]],
+      "y": [3.0, 6.0, 9.0, 12.0, 15.0, 18.0],
+      "query_x": [3.5, 7.0]
+    },
+    "extreme_extrapolation": {
+      "X": [[1.0], [2.0], [4.0], [5.0], [7.0], [8.0], [9.0], [10.0]],
+      "y": [2.1, 3.9, 8.2, 10.1, 13.8, 16.2, 18.0, 20.1],
+      "query_x": [100.0]
+    }
+  },
+  "injection_payloads": [
+    "$(touch /tmp/pagesift_pwn_trap)",
+    "1 + 1; rm -rf /",
+    "__import__('os').system('id')",
+    "`id` + 5"
+  ]
+}

@@ -18,7 +18,8 @@
 //! assert_eq!(items[1]["url"], "/b");
 //! ```
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
+#![deny(unsafe_op_in_unsafe_fn)]
 
 mod adaptive;
 pub mod bm25;
@@ -54,6 +55,7 @@ pub use error::Error;
 pub use evidence::{
     AdaptiveWithEvidence, StructuredWithEvidence, extract_adaptive_with_evidence,
     extract_structured_traces, extract_structured_with_evidence,
+    extract_structured_with_evidence_dom,
 };
 pub use forms::{Control, Form, discover_forms, plan_form_get};
 pub use identity::{IdentifiedItem, discover_items};
@@ -64,5 +66,5 @@ pub use relevance::{
 };
 pub use relocate::{Anchor, Relocation};
 pub use schema::{Field, FieldKind, Schema, Step, Transform};
-pub use structured::{ProductInfo, StructuredData, extract_structured};
+pub use structured::{ProductInfo, StructuredData, extract_structured, extract_structured_dom};
 pub use xpath::JsonXPathExtractor;

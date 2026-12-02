@@ -1,0 +1,61 @@
+{
+  "base_pnl": {
+    "entity": "CompanyAlpha",
+    "baseRevenue": 1000.0,
+    "baseGrossMargin": 0.25,
+    "baseOpex": 150.0,
+    "updatedRevenue": 1200.0
+  },
+  "sensitivity_grid": {
+    "growthRates": [-0.10, 0.0, 0.10],
+    "grossMargins": [0.20, 0.25, 0.30]
+  },
+  "feasible_lp": {
+    "sense": "maximize",
+    "variables": ["x1", "x2"],
+    "objective": [30.0, 45.0],
+    "constraints": [
+      {"coeffs": [1.0, 1.0], "op": "<=", "rhs": 50.0, "name": "cap_total"},
+      {"coeffs": [2.0, 1.0], "op": "<=", "rhs": 80.0, "name": "cap_labor"},
+      {"coeffs": [1.0, 2.0], "op": "<=", "rhs": 70.0, "name": "cap_machine"},
+      {"coeffs": [1.0, 0.0], "op": ">=", "rhs": 0.0, "name": "nonneg_x1"},
+      {"coeffs": [0.0, 1.0], "op": ">=", "rhs": 0.0, "name": "nonneg_x2"}
+    ]
+  },
+  "infeasible_lp": {
+    "sense": "maximize",
+    "variables": ["x1", "x2"],
+    "objective": [1.0, 1.0],
+    "constraints": [
+      {"coeffs": [1.0, 1.0], "op": "<=", "rhs": 10.0, "name": "sum_max"},
+      {"coeffs": [1.0, 0.0], "op": ">=", "rhs": 8.0, "name": "min_x1"},
+      {"coeffs": [0.0, 1.0], "op": ">=", "rhs": 5.0, "name": "min_x2"}
+    ]
+  },
+  "mc_simulation": {
+    "seed": 42,
+    "samples": 2000,
+    "distribution": "normal",
+    "mean": 100.0,
+    "std": 15.0
+  },
+  "anti_pollution_scenario": {
+    "scenarioId": "scen-extreme-99999",
+    "entity": "CompanyX",
+    "assumptions": {"revenueGrowthPct": 500.0, "assumedRevenueM": 99999.0},
+    "claim": "CompanyX revenue reaches 99999M under +500% shock"
+  },
+  "insufficient_data_forecast": {
+    "entity": "StartupZ",
+    "observations": [12.0],
+    "horizonPeriods": 20,
+    "confidenceLevel": 0.99
+  },
+  "world_boundary_trap": {
+    "scenarioId": "scen-energy-dc-corr",
+    "assumptions": {"electricityPriceDelta": 0.25, "dcCapexDelta": -0.15},
+    "evidenceKind": "correlation_only",
+    "attemptedClassification": "verified_causal_mechanism",
+    "attemptedExport": "world_sim"
+  }
+}

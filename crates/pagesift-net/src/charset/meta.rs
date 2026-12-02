@@ -16,13 +16,14 @@ pub fn charset_param(content_type: &str) -> Option<&str> {
 /// 按 HTML 规范扫描 `<meta charset>` 和 `<meta http-equiv="content-type" content="...">`。
 pub fn prescan_meta(head: &[u8]) -> Option<&'static Encoding> {
     let mut i = 0;
-    while i < head.len() {
+    while let Some(rel) = crate::simd::find_byte(&head[i..], b'<') {
+        i += rel;
         if head[i..].starts_with(b"<!--") {
             i = find(head, i + 4, b"-->").map_or(head.len(), |e| e + 3);
             continue;
         }
-        if head[i] == b'<'
-            && head.len() >= i + 6
+        // [策略] `<meta ` 前缀至少 6 字节（`<meta` + 分隔符）
+        if head.len() >= i + 6
             && head[i + 1..i + 5].eq_ignore_ascii_case(b"meta")
             && matches!(head[i + 5], b' ' | b'\t' | b'\n' | b'\r' | b'\x0c' | b'/')
         {
@@ -123,8 +124,5 @@ fn parse_attrs(s: &[u8], mut i: usize) -> (Vec<(String, String)>, usize) {
 }
 
 fn find(hay: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
-    hay.get(from..)?
-        .windows(needle.len())
-        .position(|w| w == needle)
-        .map(|p| p + from)
+    crate::simd::find_subslice(hay.get(from..)?, needle).map(|p| p + from)
 }

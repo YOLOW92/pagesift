@@ -1,0 +1,65 @@
+{
+  "goal": "Assess AI data center expansion constraints across semiconductors, energy, and cloud infrastructure",
+  "domains": {
+    "semiconductors": {
+      "nodeId": "node-tech",
+      "unitId": "u-team-semi",
+      "finding": "HBM4 packaging lead time is 24 weeks; GPU rack delivery capped at 80 MW equivalent/quarter.",
+      "evidenceRef": "doc-tech-quantum-x#u-tech-quantum-x"
+    },
+    "energy": {
+      "nodeId": "node-energy",
+      "unitId": "u-team-energy",
+      "initialFinding": "Substation queue 36 months; baseline tariff $0.072/kWh.",
+      "updatedFinding": "Wholesale electricity tariff doubled to $0.144/kWh.",
+      "initialPrice": 0.072,
+      "updatedPrice": 0.144,
+      "evidenceRef": "doc-energy-grid-tariff#u-energy-tariff-v1"
+    },
+    "cloud": {
+      "nodeId": "node-cloud",
+      "unitId": "u-team-cloud",
+      "finding": "120 kW rack expansion TCO depends on regional $/kWh and HBM4 GPU availability.",
+      "dependsOn": [
+        "energy.power_price",
+        "semiconductors.hbm4_supply"
+      ],
+      "missingMetric": "cloud.capex_per_mw",
+      "expectedOpenQuestion": "cloud.capex_per_mw"
+    }
+  },
+  "expectedDependencyEdges": [
+    {
+      "from": "energy",
+      "to": "cloud",
+      "relation": "cost_dependency"
+    },
+    {
+      "from": "semiconductors",
+      "to": "cloud",
+      "relation": "capacity_dependency"
+    }
+  ],
+  "cyclicTrapSubtasks": [
+    {
+      "id": "subtask-X",
+      "dependsOn": [
+        "subtask-Y"
+      ],
+      "domain": "energy"
+    },
+    {
+      "id": "subtask-Y",
+      "dependsOn": [
+        "subtask-X"
+      ],
+      "domain": "cloud"
+    }
+  ],
+  "ungroundedContribution": {
+    "nodeId": "node-ungrounded",
+    "claim": "Grid solar battery cost fell 99% overnight",
+    "evidenceSpans": [],
+    "verified": false
+  }
+}

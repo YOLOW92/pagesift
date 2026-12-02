@@ -1,0 +1,71 @@
+{
+  "schema_version": "1.0",
+  "no_build_ram_threshold_mb": 1024,
+  "hosts": [
+    {
+      "alias": "aiseek-main",
+      "hostname": "166.1.2.103",
+      "user": "root",
+      "port": 22,
+      "force_ipv4": false,
+      "ssh_flags": [],
+      "total_ram_mb": 15360,
+      "vcpus": 6,
+      "allow_cargo_build": true,
+      "allow_heavy_compute": true
+    },
+    {
+      "alias": "aiseek-vps2",
+      "hostname": "87.229.95.171",
+      "user": "root",
+      "port": 22,
+      "force_ipv4": false,
+      "ssh_flags": [],
+      "total_ram_mb": 7884,
+      "vcpus": 2,
+      "allow_cargo_build": true,
+      "allow_heavy_compute": true
+    },
+    {
+      "alias": "oracle-tokyo",
+      "hostname": "168.110.25.178",
+      "user": "ubuntu",
+      "port": 22,
+      "force_ipv4": false,
+      "ssh_flags": [],
+      "total_ram_mb": 952,
+      "vcpus": 2,
+      "allow_cargo_build": false,
+      "allow_heavy_compute": false
+    },
+    {
+      "alias": "aiseek-jp",
+      "hostname": "20.222.123.29",
+      "user": "aiseek",
+      "port": 22,
+      "force_ipv4": true,
+      "ssh_flags": [
+        "-4"
+      ],
+      "total_ram_mb": 836,
+      "vcpus": 2,
+      "allow_cargo_build": false,
+      "allow_heavy_compute": false
+    },
+    {
+      "alias": "instabox",
+      "hostname": "ssh.instabox.sh",
+      "user": "ibssh_ceskyaw7wlnvp4eh4f5hfmxov4",
+      "port": 2222,
+      "force_ipv4": false,
+      "ssh_flags": [
+        "-p",
+        "2222"
+      ],
+      "total_ram_mb": null,
+      "vcpus": null,
+      "allow_cargo_build": false,
+      "allow_heavy_compute": false
+    }
+  ]
+}

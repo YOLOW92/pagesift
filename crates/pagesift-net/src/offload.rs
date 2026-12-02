@@ -27,6 +27,7 @@ struct Executor {
 }
 
 static EXECUTOR: OnceLock<Executor> = OnceLock::new();
+static IN_WORKER: OnceLock<fn() -> bool> = OnceLock::new();
 /// 最近发布的每字节耗时（纳秒，`f64` 的位；0 = 还没有）。
 static NS_PER_BYTE: AtomicU64 = AtomicU64::new(0);
 
@@ -43,6 +44,28 @@ pub fn set_cpu_executor(
         spawn: Box::new(spawn),
         round_trip: Box::new(round_trip),
     });
+}
+
+/// 注册当前线程是否处于 CPU 工人池内部的探针（防工人内部再派发导致自死锁或嵌套并行）。
+pub fn set_in_worker_probe(probe: fn() -> bool) {
+    let _ = IN_WORKER.set(probe);
+}
+
+#[inline]
+pub(crate) fn in_cpu_worker() -> bool {
+    IN_WORKER.get().is_some_and(|f| f())
+}
+
+#[inline]
+pub(crate) fn effective_zstd_threads() -> usize {
+    if in_cpu_worker()
+        || crate::resources::active_budget().max_cpu_threads <= 1
+        || crate::resources::memory_pressure() >= crate::resources::MemoryPressure::High
+    {
+        1
+    } else {
+        crate::resources::effective_cpu_threads(1)
+    }
 }
 
 fn record(bytes: usize, took: Duration) {
@@ -76,6 +99,17 @@ pub(crate) async fn on_cpu<T: Send + 'static>(
         record(bytes, t.elapsed());
         v
     };
+    if in_cpu_worker() {
+        return timed();
+    }
+    let budget = crate::resources::active_budget();
+    let pressure = crate::resources::memory_pressure();
+    if budget.max_cpu_threads <= 1
+        || pressure == crate::resources::MemoryPressure::Critical
+        || bytes > budget.memory_cap_bytes
+    {
+        return timed();
+    }
     let Some(exec) = EXECUTOR.get() else {
         return timed();
     };

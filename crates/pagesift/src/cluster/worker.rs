@@ -7,12 +7,13 @@
 //!   带上见过的最高任期，旧任期的网关拒绝连接；
 //! - 空闲（拉不到任务）和重连失败时的等待见 [`Idle`]。
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use pagesift_cluster::{
-    Coordinator, Error as ClusterError, Lease, MonoClock, RemoteCoordinator, Renewal, Resources,
-    WorkerConfig, renew_after,
+    Coordinator, Error as ClusterError, GpuCapability, Lease, MonoClock, NodeCapabilities,
+    RemoteCoordinator, Renewal, Resources, RuntimeMode, WorkerConfig, renew_after,
 };
 use pagesift_stat::Delta;
 use pagesift_stat::sketch::Sketch;
@@ -33,6 +34,15 @@ pub struct WorkerOptions {
     pub link: Link,
     /// 任务耗时的先验：本机抓取的总时限（冷启动时的典型任务时长上界）。
     pub task_prior: Duration,
+    /// 用于探测磁盘剩余空间的数据目录。
+    pub data_dir: Option<PathBuf>,
+    /// 是否允许探测 GPU（已过 R4 与 `PAGESIFT_GPU` 门控）。
+    pub gpu_enabled: bool,
+    pub gpu_index: usize,
+    /// 是否显式配置了本地或远程浏览器。
+    pub has_explicit_browser: bool,
+    /// 是否显式禁用本地浏览器池（`max_browsers = 0`）。
+    pub browser_disabled: bool,
 }
 
 /// 空闲时的重试间隔：二进制指数退避（R. M. Metcalfe, D. R. Boggs, "Ethernet", CACM 19(7), 1976），
@@ -136,13 +146,14 @@ pub async fn run(
     loop {
         let addr = &opts.gateways[k % opts.gateways.len()];
         k += 1;
+        let caps = probe_worker_capabilities(&opts);
         let cfg = WorkerConfig {
             dial: opts.link.dial(addr),
             // HRW 权重 = 握手时本机统一准入的值；之后容量随每次拉取更新，权重不变（站点归属不抖动）
             weight: admitted(&scraper),
             boot,
             min_term: term,
-            profile: Vec::new(),
+            profile: caps.encode_profile(),
             delta: Delta::DEFAULT,
             sites: Some(sites.clone()),
         };
@@ -189,6 +200,50 @@ pub async fn run(
             }
         }
     }
+}
+
+/// 采集当前工人节点的完整异构硬件能力画像（受 R4 门控保护）。
+pub(crate) fn probe_worker_capabilities(opts: &WorkerOptions) -> NodeCapabilities {
+    let mut caps = NodeCapabilities::probe_basic(opts.link.id.as_str(), RuntimeMode::Server);
+    let topo = pagesift_policy::topology::CpuTopology::detect();
+    caps.vcpus = topo.worker_cores.max(1).min(u16::MAX as usize) as u16;
+    if let Some(mem) = pagesift_net::resources::read_memory() {
+        caps.total_ram_mb = mem.total_bytes / (1024 * 1024);
+        caps.avail_ram_mb = mem.available_bytes / (1024 * 1024);
+    }
+    caps.disk_avail_mb = std::env::var("PAGESIFT_DISK_AVAIL_MB")
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or_else(|| {
+            let probe_dir = opts
+                .data_dir
+                .as_deref()
+                .filter(|p| p.exists())
+                .unwrap_or_else(|| std::path::Path::new("."));
+            fs2::available_space(probe_dir).map_or(0, |b| b / (1024 * 1024))
+        });
+    caps.has_local_browser = if opts.browser_disabled {
+        false
+    } else {
+        opts.has_explicit_browser
+            || pagesift_cdp::detect_engines().iter().any(|(kind, _)| {
+                *kind != pagesift_cdp::EngineKind::Chrome || !pagesift_cdp::running_as_root()
+            })
+    };
+    let cuda_masked = std::env::var("CUDA_VISIBLE_DEVICES")
+        .ok()
+        .is_some_and(|v| v.trim().is_empty());
+    caps.gpu = if opts.gpu_enabled && !cuda_masked && pagesift_gpu::disabled_by_env().is_none() {
+        pagesift_gpu::probe_with_budget(opts.gpu_index, usize::MAX)
+            .ok()
+            .map(|info| GpuCapability {
+                model: info.name,
+                vram_mb: info.memory_total / (1024 * 1024),
+            })
+    } else {
+        None
+    };
+    caps
 }
 
 /// 本机统一准入的当前值（`Engine::admitted_concurrency`），报给网关的准入容量和握手时的 HRW 权重。
@@ -333,5 +388,32 @@ mod tests {
             c < Duration::from_millis(20) && c >= Duration::from_millis(9),
             "{c:?}"
         );
+    }
+
+    #[test]
+    fn worker_capabilities_probe_respects_r4_and_browser_disable() {
+        let opts = WorkerOptions {
+            gateways: vec!["127.0.0.1:7700".into()],
+            link: Link {
+                id: pagesift_cluster::WorkerId::new("edge-test"),
+                token: "tok".into(),
+                tls: None,
+            },
+            task_prior: Duration::from_secs(30),
+            data_dir: None,
+            gpu_enabled: false,
+            gpu_index: 0,
+            has_explicit_browser: false,
+            browser_disabled: true,
+        };
+        let caps = probe_worker_capabilities(&opts);
+        assert_eq!(caps.node_id, "edge-test");
+        assert_eq!(caps.mode, RuntimeMode::Server);
+        assert!(caps.vcpus >= 1);
+        assert!(!caps.has_local_browser);
+        assert!(caps.gpu.is_none());
+        let encoded = caps.encode_profile();
+        let decoded = NodeCapabilities::decode_profile(&encoded).unwrap();
+        assert_eq!(decoded, caps);
     }
 }

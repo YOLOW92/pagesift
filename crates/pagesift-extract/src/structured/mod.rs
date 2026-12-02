@@ -25,14 +25,19 @@ pub struct StructuredData {
     pub opengraph: Map<String, Value>,
 }
 
+/// 直接在已解析 DOM 上提取所有结构化数据，避免重复 `Html::parse`。
+pub fn extract_structured_dom(doc: &Html<'_>) -> StructuredData {
+    StructuredData {
+        json_ld: extract_json_ld(doc),
+        microdata: extract_microdata(doc),
+        opengraph: extract_opengraph(doc),
+    }
+}
+
 /// 提取 HTML 文本中的所有结构化数据
 pub fn extract_structured(html_str: &str) -> StructuredData {
     let doc = Html::parse(html_str);
-    StructuredData {
-        json_ld: extract_json_ld(&doc),
-        microdata: extract_microdata(&doc),
-        opengraph: extract_opengraph(&doc),
-    }
+    extract_structured_dom(&doc)
 }
 
 #[cfg(test)]

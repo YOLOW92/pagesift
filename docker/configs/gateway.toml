@@ -1,0 +1,34 @@
+# PageSift 网关（Gateway）配置模板
+# Swarm 内部使用加密 overlay 网络（h2c = true）；跨公网接入外部节点时请改用 [cluster.tls]。
+
+[server]
+host = "0.0.0.0"
+port = 3002
+persist_jobs = true
+
+[cache]
+enabled = true
+max_mb = 2048
+
+[gpu]
+mode = "off"
+
+[cluster]
+role = "gateway"
+listen = "0.0.0.0:7700"
+journal = true
+h2c = true
+# 跨公网部署（如 Colab / Instabox / 非 Docker VPS 接入）请注释 h2c = true 并启用 TLS：
+# [cluster.tls]
+# cert = "/etc/pagesift/certs/gateway.pem"
+# key = "/etc/pagesift/certs/gateway.key"
+# client_ca = "/etc/pagesift/certs/ca.pem"
+
+# 由 docker/scripts/gen-cluster-certs.sh 生成后填入对应工人的 BLAKE3 token_hash：
+# [[cluster.workers]]
+# id = "worker-compute"
+# token_hash = "<blake3-hex>"
+#
+# [[cluster.workers]]
+# id = "worker-edge"
+# token_hash = "<blake3-hex>"

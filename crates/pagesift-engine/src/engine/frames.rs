@@ -10,36 +10,53 @@ pub(super) fn has_client_code(html: &str) -> bool {
 
 /// [`has_client_code`] 在已经建好的 DOM 上判断（提取用的那棵），不再解析一遍。
 pub(super) fn client_code_in(dom: &pagesift_html::Html<'_>) -> bool {
-    dom.root().descendants().any(|node| {
-        let Some(el) = node.as_element() else {
-            return false;
-        };
-        if el
-            .attrs()
-            .any(|(name, _)| name.starts_with("on") && name.len() > 2)
-        {
-            return true;
+    // [策略] DOM 显式遍历栈初始容量
+    const STACK_INIT_CAP: usize = 64;
+    let body_has_meta_or_scripts = dom.has_body_meta();
+    let mut stack = Vec::with_capacity(STACK_INIT_CAP);
+    stack.push((dom.root(), false));
+
+    while let Some((parent, in_body)) = stack.pop() {
+        for node in parent.children() {
+            let Some(el) = node.as_element() else {
+                continue;
+            };
+            if el
+                .attrs()
+                .any(|(name, _)| name.starts_with("on") && name.len() > 2)
+            {
+                return true;
+            }
+            let tag = el.tag();
+            let next_in_body = in_body || tag == pagesift_html::Tag::Body;
+            if tag == pagesift_html::Tag::Script {
+                if !in_body || body_has_meta_or_scripts {
+                    let kind = el
+                        .attr("type")
+                        .unwrap_or("")
+                        .split(';')
+                        .next()
+                        .unwrap_or("")
+                        .trim();
+                    let is_data_only = [
+                        "application/json",
+                        "application/ld+json",
+                        "text/plain",
+                        "importmap",
+                        "speculationrules",
+                    ]
+                    .iter()
+                    .any(|data| kind.eq_ignore_ascii_case(data));
+                    if !is_data_only {
+                        return true;
+                    }
+                }
+                continue;
+            }
+            stack.push((node, next_in_body));
         }
-        if el.name() != "script" {
-            return false;
-        }
-        let kind = el
-            .attr("type")
-            .unwrap_or("")
-            .split(';')
-            .next()
-            .unwrap_or("")
-            .trim();
-        ![
-            "application/json",
-            "application/ld+json",
-            "text/plain",
-            "importmap",
-            "speculationrules",
-        ]
-        .iter()
-        .any(|data| kind.eq_ignore_ascii_case(data))
-    })
+    }
+    false
 }
 
 /// Detect existing thin/JS-shell clues inside a parsed DOM + extracted markdown without

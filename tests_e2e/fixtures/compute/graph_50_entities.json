@@ -1,0 +1,629 @@
+{
+  "entities": [
+    {
+      "id": "E01",
+      "sector": "SEMI",
+      "revenue": 229.5,
+      "cogs": 119.34,
+      "docText": "# SEMI Filing E01\n\nRevenue=229.5 M USD, COGS=119.34 M USD."
+    },
+    {
+      "id": "E02",
+      "sector": "SEMI",
+      "revenue": 259.0,
+      "cogs": 152.81,
+      "docText": "# SEMI Filing E02\n\nRevenue=259.0 M USD, COGS=152.81 M USD."
+    },
+    {
+      "id": "E03",
+      "sector": "SEMI",
+      "revenue": 288.5,
+      "cogs": 190.41,
+      "docText": "# SEMI Filing E03\n\nRevenue=288.5 M USD, COGS=190.41 M USD."
+    },
+    {
+      "id": "E04",
+      "sector": "SEMI",
+      "revenue": 318.0,
+      "cogs": 232.14,
+      "docText": "# SEMI Filing E04\n\nRevenue=318.0 M USD, COGS=232.14 M USD."
+    },
+    {
+      "id": "E05",
+      "sector": "SEMI",
+      "revenue": 287.5,
+      "cogs": 143.75,
+      "docText": "# SEMI Filing E05\n\nRevenue=287.5 M USD, COGS=143.75 M USD."
+    },
+    {
+      "id": "E06",
+      "sector": "SEMI",
+      "revenue": 317.0,
+      "cogs": 180.69,
+      "docText": "# SEMI Filing E06\n\nRevenue=317.0 M USD, COGS=180.69 M USD."
+    },
+    {
+      "id": "E07",
+      "sector": "SEMI",
+      "revenue": 346.5,
+      "cogs": 221.76,
+      "docText": "# SEMI Filing E07\n\nRevenue=346.5 M USD, COGS=221.76 M USD."
+    },
+    {
+      "id": "E08",
+      "sector": "SEMI",
+      "revenue": 376.0,
+      "cogs": 266.96,
+      "docText": "# SEMI Filing E08\n\nRevenue=376.0 M USD, COGS=266.96 M USD."
+    },
+    {
+      "id": "E09",
+      "sector": "SEMI",
+      "revenue": 405.5,
+      "cogs": 194.64,
+      "docText": "# SEMI Filing E09\n\nRevenue=405.5 M USD, COGS=194.64 M USD."
+    },
+    {
+      "id": "E10",
+      "sector": "SEMI",
+      "revenue": 375.0,
+      "cogs": 206.25,
+      "docText": "# SEMI Filing E10\n\nRevenue=375.0 M USD, COGS=206.25 M USD."
+    },
+    {
+      "id": "E11",
+      "sector": "ENERGY",
+      "revenue": 404.5,
+      "cogs": 250.79,
+      "docText": "# ENERGY Filing E11\n\nRevenue=404.5 M USD, COGS=250.79 M USD."
+    },
+    {
+      "id": "E12",
+      "sector": "ENERGY",
+      "revenue": 434.0,
+      "cogs": 299.46,
+      "docText": "# ENERGY Filing E12\n\nRevenue=434.0 M USD, COGS=299.46 M USD."
+    },
+    {
+      "id": "E13",
+      "sector": "ENERGY",
+      "revenue": 463.5,
+      "cogs": 213.21,
+      "docText": "# ENERGY Filing E13\n\nRevenue=463.5 M USD, COGS=213.21 M USD."
+    },
+    {
+      "id": "E14",
+      "sector": "ENERGY",
+      "revenue": 493.0,
+      "cogs": 261.29,
+      "docText": "# ENERGY Filing E14\n\nRevenue=493.0 M USD, COGS=261.29 M USD."
+    },
+    {
+      "id": "E15",
+      "sector": "ENERGY",
+      "revenue": 462.5,
+      "cogs": 277.5,
+      "docText": "# ENERGY Filing E15\n\nRevenue=462.5 M USD, COGS=277.5 M USD."
+    },
+    {
+      "id": "E16",
+      "sector": "ENERGY",
+      "revenue": 492.0,
+      "cogs": 329.64,
+      "docText": "# ENERGY Filing E16\n\nRevenue=492.0 M USD, COGS=329.64 M USD."
+    },
+    {
+      "id": "E17",
+      "sector": "ENERGY",
+      "revenue": 521.5,
+      "cogs": 385.91,
+      "docText": "# ENERGY Filing E17\n\nRevenue=521.5 M USD, COGS=385.91 M USD."
+    },
+    {
+      "id": "E18",
+      "sector": "ENERGY",
+      "revenue": 551.0,
+      "cogs": 281.01,
+      "docText": "# ENERGY Filing E18\n\nRevenue=551.0 M USD, COGS=281.01 M USD."
+    },
+    {
+      "id": "E19",
+      "sector": "ENERGY",
+      "revenue": 580.5,
+      "cogs": 336.69,
+      "docText": "# ENERGY Filing E19\n\nRevenue=580.5 M USD, COGS=336.69 M USD."
+    },
+    {
+      "id": "E20",
+      "sector": "ENERGY",
+      "revenue": 550.0,
+      "cogs": 357.5,
+      "docText": "# ENERGY Filing E20\n\nRevenue=550.0 M USD, COGS=357.5 M USD."
+    },
+    {
+      "id": "E21",
+      "sector": "CLOUD",
+      "revenue": 579.5,
+      "cogs": 417.24,
+      "docText": "# CLOUD Filing E21\n\nRevenue=579.5 M USD, COGS=417.24 M USD."
+    },
+    {
+      "id": "E22",
+      "sector": "CLOUD",
+      "revenue": 609.0,
+      "cogs": 298.41,
+      "docText": "# CLOUD Filing E22\n\nRevenue=609.0 M USD, COGS=298.41 M USD."
+    },
+    {
+      "id": "E23",
+      "sector": "CLOUD",
+      "revenue": 638.5,
+      "cogs": 357.56,
+      "docText": "# CLOUD Filing E23\n\nRevenue=638.5 M USD, COGS=357.56 M USD."
+    },
+    {
+      "id": "E24",
+      "sector": "CLOUD",
+      "revenue": 668.0,
+      "cogs": 420.84,
+      "docText": "# CLOUD Filing E24\n\nRevenue=668.0 M USD, COGS=420.84 M USD."
+    },
+    {
+      "id": "E25",
+      "sector": "CLOUD",
+      "revenue": 637.5,
+      "cogs": 446.25,
+      "docText": "# CLOUD Filing E25\n\nRevenue=637.5 M USD, COGS=446.25 M USD."
+    },
+    {
+      "id": "E26",
+      "sector": "CLOUD",
+      "revenue": 667.0,
+      "cogs": 313.49,
+      "docText": "# CLOUD Filing E26\n\nRevenue=667.0 M USD, COGS=313.49 M USD."
+    },
+    {
+      "id": "E27",
+      "sector": "CLOUD",
+      "revenue": 696.5,
+      "cogs": 376.11,
+      "docText": "# CLOUD Filing E27\n\nRevenue=696.5 M USD, COGS=376.11 M USD."
+    },
+    {
+      "id": "E28",
+      "sector": "CLOUD",
+      "revenue": 726.0,
+      "cogs": 442.86,
+      "docText": "# CLOUD Filing E28\n\nRevenue=726.0 M USD, COGS=442.86 M USD."
+    },
+    {
+      "id": "E29",
+      "sector": "CLOUD",
+      "revenue": 755.5,
+      "cogs": 513.74,
+      "docText": "# CLOUD Filing E29\n\nRevenue=755.5 M USD, COGS=513.74 M USD."
+    },
+    {
+      "id": "E30",
+      "sector": "CLOUD",
+      "revenue": 725.0,
+      "cogs": 326.25,
+      "docText": "# CLOUD Filing E30\n\nRevenue=725.0 M USD, COGS=326.25 M USD."
+    },
+    {
+      "id": "E31",
+      "sector": "AUTO",
+      "revenue": 754.5,
+      "cogs": 392.34,
+      "docText": "# AUTO Filing E31\n\nRevenue=754.5 M USD, COGS=392.34 M USD."
+    },
+    {
+      "id": "E32",
+      "sector": "AUTO",
+      "revenue": 784.0,
+      "cogs": 462.56,
+      "docText": "# AUTO Filing E32\n\nRevenue=784.0 M USD, COGS=462.56 M USD."
+    },
+    {
+      "id": "E33",
+      "sector": "AUTO",
+      "revenue": 813.5,
+      "cogs": 536.91,
+      "docText": "# AUTO Filing E33\n\nRevenue=813.5 M USD, COGS=536.91 M USD."
+    },
+    {
+      "id": "E34",
+      "sector": "AUTO",
+      "revenue": 843.0,
+      "cogs": 615.39,
+      "docText": "# AUTO Filing E34\n\nRevenue=843.0 M USD, COGS=615.39 M USD."
+    },
+    {
+      "id": "E35",
+      "sector": "AUTO",
+      "revenue": 812.5,
+      "cogs": 406.25,
+      "docText": "# AUTO Filing E35\n\nRevenue=812.5 M USD, COGS=406.25 M USD."
+    },
+    {
+      "id": "E36",
+      "sector": "AUTO",
+      "revenue": 842.0,
+      "cogs": 479.94,
+      "docText": "# AUTO Filing E36\n\nRevenue=842.0 M USD, COGS=479.94 M USD."
+    },
+    {
+      "id": "E37",
+      "sector": "AUTO",
+      "revenue": 871.5,
+      "cogs": 557.76,
+      "docText": "# AUTO Filing E37\n\nRevenue=871.5 M USD, COGS=557.76 M USD."
+    },
+    {
+      "id": "E38",
+      "sector": "AUTO",
+      "revenue": 901.0,
+      "cogs": 639.71,
+      "docText": "# AUTO Filing E38\n\nRevenue=901.0 M USD, COGS=639.71 M USD."
+    },
+    {
+      "id": "E39",
+      "sector": "AUTO",
+      "revenue": 930.5,
+      "cogs": 446.64,
+      "docText": "# AUTO Filing E39\n\nRevenue=930.5 M USD, COGS=446.64 M USD."
+    },
+    {
+      "id": "E40",
+      "sector": "AUTO",
+      "revenue": 900.0,
+      "cogs": 495.0,
+      "docText": "# AUTO Filing E40\n\nRevenue=900.0 M USD, COGS=495.0 M USD."
+    },
+    {
+      "id": "E41",
+      "sector": "FINTECH",
+      "revenue": 929.5,
+      "cogs": 576.29,
+      "docText": "# FINTECH Filing E41\n\nRevenue=929.5 M USD, COGS=576.29 M USD."
+    },
+    {
+      "id": "E42",
+      "sector": "FINTECH",
+      "revenue": 959.0,
+      "cogs": 661.71,
+      "docText": "# FINTECH Filing E42\n\nRevenue=959.0 M USD, COGS=661.71 M USD."
+    },
+    {
+      "id": "E43",
+      "sector": "FINTECH",
+      "revenue": 988.5,
+      "cogs": 454.71,
+      "docText": "# FINTECH Filing E43\n\nRevenue=988.5 M USD, COGS=454.71 M USD."
+    },
+    {
+      "id": "E44",
+      "sector": "FINTECH",
+      "revenue": 1018.0,
+      "cogs": 539.54,
+      "docText": "# FINTECH Filing E44\n\nRevenue=1018.0 M USD, COGS=539.54 M USD."
+    },
+    {
+      "id": "E45",
+      "sector": "FINTECH",
+      "revenue": 987.5,
+      "cogs": 592.5,
+      "docText": "# FINTECH Filing E45\n\nRevenue=987.5 M USD, COGS=592.5 M USD."
+    },
+    {
+      "id": "E46",
+      "sector": "FINTECH",
+      "revenue": 1017.0,
+      "cogs": 681.39,
+      "docText": "# FINTECH Filing E46\n\nRevenue=1017.0 M USD, COGS=681.39 M USD."
+    },
+    {
+      "id": "E47",
+      "sector": "FINTECH",
+      "revenue": 1046.5,
+      "cogs": 774.41,
+      "docText": "# FINTECH Filing E47\n\nRevenue=1046.5 M USD, COGS=774.41 M USD."
+    },
+    {
+      "id": "E48",
+      "sector": "FINTECH",
+      "revenue": 1076.0,
+      "cogs": 548.76,
+      "docText": "# FINTECH Filing E48\n\nRevenue=1076.0 M USD, COGS=548.76 M USD."
+    },
+    {
+      "id": "E49",
+      "sector": "FINTECH",
+      "revenue": 1105.5,
+      "cogs": 641.19,
+      "docText": "# FINTECH Filing E49\n\nRevenue=1105.5 M USD, COGS=641.19 M USD."
+    },
+    {
+      "id": "E50",
+      "sector": "FINTECH",
+      "revenue": 1075.0,
+      "cogs": 698.75,
+      "docText": "# FINTECH Filing E50\n\nRevenue=1075.0 M USD, COGS=698.75 M USD."
+    }
+  ],
+  "mutations": {
+    "round_1_edit_E07": {
+      "op": "update",
+      "id": "E07",
+      "revenue": 410.0,
+      "cogs": 205.0
+    },
+    "round_2_edit_E01": {
+      "op": "update",
+      "id": "E01",
+      "revenue": 1200.0,
+      "cogs": 300.0
+    },
+    "round_3_delete_E12": {
+      "op": "delete",
+      "id": "E12"
+    },
+    "round_4_param_upgrade": {
+      "op": "param_change",
+      "ddof": 1,
+      "window": 5
+    },
+    "round_5_bulk_45": [
+      {
+        "id": "E01",
+        "revenue": 263.92,
+        "cogs": 125.31
+      },
+      {
+        "id": "E02",
+        "revenue": 297.85,
+        "cogs": 160.45
+      },
+      {
+        "id": "E03",
+        "revenue": 331.77,
+        "cogs": 199.93
+      },
+      {
+        "id": "E04",
+        "revenue": 365.7,
+        "cogs": 243.75
+      },
+      {
+        "id": "E05",
+        "revenue": 330.62,
+        "cogs": 150.94
+      },
+      {
+        "id": "E06",
+        "revenue": 364.55,
+        "cogs": 189.72
+      },
+      {
+        "id": "E07",
+        "revenue": 398.47,
+        "cogs": 232.85
+      },
+      {
+        "id": "E08",
+        "revenue": 432.4,
+        "cogs": 280.31
+      },
+      {
+        "id": "E09",
+        "revenue": 466.32,
+        "cogs": 204.37
+      },
+      {
+        "id": "E10",
+        "revenue": 431.25,
+        "cogs": 216.56
+      },
+      {
+        "id": "E11",
+        "revenue": 465.17,
+        "cogs": 263.33
+      },
+      {
+        "id": "E12",
+        "revenue": 499.1,
+        "cogs": 314.43
+      },
+      {
+        "id": "E13",
+        "revenue": 533.02,
+        "cogs": 223.87
+      },
+      {
+        "id": "E14",
+        "revenue": 566.95,
+        "cogs": 274.35
+      },
+      {
+        "id": "E15",
+        "revenue": 531.88,
+        "cogs": 291.38
+      },
+      {
+        "id": "E16",
+        "revenue": 565.8,
+        "cogs": 346.12
+      },
+      {
+        "id": "E17",
+        "revenue": 599.72,
+        "cogs": 405.21
+      },
+      {
+        "id": "E18",
+        "revenue": 633.65,
+        "cogs": 295.06
+      },
+      {
+        "id": "E19",
+        "revenue": 667.57,
+        "cogs": 353.52
+      },
+      {
+        "id": "E20",
+        "revenue": 632.5,
+        "cogs": 375.38
+      },
+      {
+        "id": "E21",
+        "revenue": 666.42,
+        "cogs": 438.1
+      },
+      {
+        "id": "E22",
+        "revenue": 700.35,
+        "cogs": 313.33
+      },
+      {
+        "id": "E23",
+        "revenue": 734.27,
+        "cogs": 375.44
+      },
+      {
+        "id": "E24",
+        "revenue": 768.2,
+        "cogs": 441.88
+      },
+      {
+        "id": "E25",
+        "revenue": 733.12,
+        "cogs": 468.56
+      },
+      {
+        "id": "E26",
+        "revenue": 767.05,
+        "cogs": 329.16
+      },
+      {
+        "id": "E27",
+        "revenue": 800.97,
+        "cogs": 394.92
+      },
+      {
+        "id": "E28",
+        "revenue": 834.9,
+        "cogs": 465.0
+      },
+      {
+        "id": "E29",
+        "revenue": 868.82,
+        "cogs": 539.43
+      },
+      {
+        "id": "E30",
+        "revenue": 833.75,
+        "cogs": 342.56
+      },
+      {
+        "id": "E31",
+        "revenue": 867.67,
+        "cogs": 411.96
+      },
+      {
+        "id": "E32",
+        "revenue": 901.6,
+        "cogs": 485.69
+      },
+      {
+        "id": "E33",
+        "revenue": 935.52,
+        "cogs": 563.76
+      },
+      {
+        "id": "E34",
+        "revenue": 969.45,
+        "cogs": 646.16
+      },
+      {
+        "id": "E35",
+        "revenue": 934.37,
+        "cogs": 426.56
+      },
+      {
+        "id": "E36",
+        "revenue": 968.3,
+        "cogs": 503.94
+      },
+      {
+        "id": "E37",
+        "revenue": 1002.22,
+        "cogs": 585.65
+      },
+      {
+        "id": "E38",
+        "revenue": 1036.15,
+        "cogs": 671.7
+      },
+      {
+        "id": "E39",
+        "revenue": 1070.07,
+        "cogs": 468.97
+      },
+      {
+        "id": "E40",
+        "revenue": 1035.0,
+        "cogs": 519.75
+      },
+      {
+        "id": "E41",
+        "revenue": 1068.92,
+        "cogs": 605.1
+      },
+      {
+        "id": "E42",
+        "revenue": 1102.85,
+        "cogs": 694.8
+      },
+      {
+        "id": "E43",
+        "revenue": 1136.77,
+        "cogs": 477.45
+      },
+      {
+        "id": "E44",
+        "revenue": 1170.7,
+        "cogs": 566.52
+      },
+      {
+        "id": "E45",
+        "revenue": 1135.62,
+        "cogs": 622.12
+      }
+    ]
+  },
+  "early_cutoff_edit": {
+    "id": "E05",
+    "revenue": 287.5,
+    "cogs": 143.75,
+    "docText": "# SEMI Filing E05   \n\n<!-- formatting whitespace update only -->\nRevenue=287.5 M USD, COGS=143.75 M USD."
+  },
+  "cycle_edges": [
+    {
+      "from": "A",
+      "to": "B"
+    },
+    {
+      "from": "B",
+      "to": "C"
+    },
+    {
+      "from": "C",
+      "to": "A"
+    },
+    {
+      "from": "X",
+      "to": "X"
+    }
+  ],
+  "seed": 20261202
+}

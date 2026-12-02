@@ -349,6 +349,30 @@ impl Store {
         crate::ResolveStore::new(self, tenant)
     }
 
+    pub fn mesh(&self) -> crate::MeshStore<'_> {
+        crate::MeshStore::new(self, None)
+    }
+
+    pub fn mesh_for<'a>(&'a self, tenant: Option<&'a str>) -> crate::MeshStore<'a> {
+        crate::MeshStore::new(self, tenant)
+    }
+
+    pub fn compute(&self) -> crate::ComputeStore<'_> {
+        crate::ComputeStore::new(self, None)
+    }
+
+    pub fn compute_for<'a>(&'a self, tenant: Option<&'a str>) -> crate::ComputeStore<'a> {
+        crate::ComputeStore::new(self, tenant)
+    }
+
+    pub fn runtime(&self) -> crate::RuntimeStore<'_> {
+        crate::RuntimeStore::new(self, None)
+    }
+
+    pub fn runtime_for<'a>(&'a self, tenant: Option<&'a str>) -> crate::RuntimeStore<'a> {
+        crate::RuntimeStore::new(self, tenant)
+    }
+
     pub fn tasks(&self) -> Tasks<'_> {
         Tasks::new(self)
     }

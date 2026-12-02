@@ -1,0 +1,39 @@
+{
+  "trapName": "transitive_contradiction_and_missing_origin",
+  "contradictoryAssertions": [
+    {
+      "left": "ent-trans-A",
+      "right": "ent-trans-B",
+      "relation": "equivalent",
+      "confidence": 0.91
+    },
+    {
+      "left": "ent-trans-B",
+      "right": "ent-trans-C",
+      "relation": "equivalent",
+      "confidence": 0.9
+    },
+    {
+      "left": "ent-trans-A",
+      "right": "ent-trans-C",
+      "relation": "distinct",
+      "confidence": 0.99
+    }
+  ],
+  "anonymousSnippets": [
+    {
+      "nodeId": "node-fin",
+      "unitId": "u-anon-1",
+      "originRoot": null,
+      "identifiers": {},
+      "text": "Q3 gross margin improved by 200 bps year-over-year."
+    },
+    {
+      "nodeId": "node-tech",
+      "unitId": "u-anon-2",
+      "originRoot": null,
+      "identifiers": {},
+      "text": "Third-quarter gross margin expanded 2 percentage points YoY."
+    }
+  ]
+}

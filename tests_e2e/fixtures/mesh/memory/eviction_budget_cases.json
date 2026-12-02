@@ -1,0 +1,129 @@
+{
+  "tenantId": "tenant-alpha",
+  "budgetBytes": 2048,
+  "researchMemory": {
+    "memoryId": "mem-research-aapl",
+    "kind": "research",
+    "sourceAgent": "agent-a",
+    "allowedAgents": [
+      "agent-a",
+      "agent-b"
+    ],
+    "content": "AAPL Q3 revenue confirmed at $94.9B from SEC Form 10-Q.",
+    "openQuestions": [
+      "Verify Q4 HBM4 supply constraint impact on gross margin",
+      "Confirm EU regulatory reserve accrual timeline"
+    ],
+    "evidenceSpans": [
+      {
+        "docId": "doc-fin-aapl-q3",
+        "unitId": "u-fin-aapl-q3-rev",
+        "span": [
+          0,
+          72
+        ]
+      }
+    ],
+    "valueScore": 0.95,
+    "reuseCostMs": 45000,
+    "version": 1
+  },
+  "unverifiedAssertion": {
+    "memoryId": "mem-ungrounded-claim",
+    "kind": "semantic",
+    "sourceAgent": "agent-a",
+    "allowedAgents": [
+      "agent-a",
+      "agent-b"
+    ],
+    "content": "Claim without any backing document or evidence span: Margin will double.",
+    "evidenceSpans": [],
+    "valueScore": 0.4,
+    "reuseCostMs": 100
+  },
+  "evictionPair": {
+    "highValueM1": {
+      "memoryId": "mem-m1-high-value",
+      "kind": "research",
+      "sourceAgent": "agent-a",
+      "content": "High-value verified semiconductor supply chain graph SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS",
+      "evidenceSpans": [
+        {
+          "docId": "doc-tech-quantum-x",
+          "unitId": "u-tech-quantum-x",
+          "span": [
+            0,
+            72
+          ]
+        }
+      ],
+      "valueScore": 0.98,
+      "reuseCostMs": 60000
+    },
+    "lowValueM2": {
+      "memoryId": "mem-m2-low-value",
+      "kind": "ephemeral_observation",
+      "sourceAgent": "agent-a",
+      "content": "Low-value transient layout CSS offset observation LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL",
+      "evidenceSpans": [],
+      "valueScore": 0.05,
+      "reuseCostMs": 20
+    },
+    "triggerM3": {
+      "memoryId": "mem-m3-trigger",
+      "kind": "research",
+      "sourceAgent": "agent-a",
+      "content": "New high-priority energy grid capacity memo EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE",
+      "evidenceSpans": [
+        {
+          "docId": "doc-energy-grid-tariff",
+          "unitId": "u-energy-tariff-v1",
+          "span": [
+            0,
+            64
+          ]
+        }
+      ],
+      "valueScore": 0.92,
+      "reuseCostMs": 30000
+    }
+  },
+  "strategyWithHistory": {
+    "strategyMemoryId": "mem-strategy-obsolete",
+    "kind": "procedural_strategy",
+    "sourceAgent": "agent-a",
+    "content": "Deprecated CSS selector rule v1 for legacy SEC index table.",
+    "linkedDocument": {
+      "docId": "doc-hist-sec-01",
+      "unitId": "u-hist-sec-01",
+      "url": "https://www.sec.gov/edgar/historical-2025",
+      "text": "Historical SEC 2025 filing evidence preserved independently of strategy."
+    }
+  },
+  "versioned": {
+    "memoryId": "mem-versioned-1",
+    "v1": {
+      "version": 1,
+      "content": "Initial estimate: Q3 CapEx $18.0B",
+      "valueScore": 0.8
+    },
+    "v2": {
+      "version": 2,
+      "content": "Revised SEC filing: Q3 CapEx $19.4B",
+      "valueScore": 0.9
+    }
+  },
+  "expiredAndRevoked": {
+    "expired": {
+      "memoryId": "mem-expired-1",
+      "sourceAgent": "agent-a",
+      "content": "Stale flash estimate valid only until 1970.",
+      "validUntilMs": 1000
+    },
+    "revoked": {
+      "memoryId": "mem-revoked-source",
+      "sourceAgent": "agent-revoked",
+      "content": "Memory from subsequently revoked agent."
+    }
+  }
+}

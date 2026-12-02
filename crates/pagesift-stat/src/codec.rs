@@ -64,6 +64,9 @@ impl Writer {
     /// 长度前缀（u32）的浮点序列。
     pub fn f64s(&mut self, v: &[f64]) {
         self.len(v.len());
+        #[cfg(target_endian = "little")]
+        fast_le::extend_le_bytes(&mut self.buf, v);
+        #[cfg(not(target_endian = "little"))]
         for &x in v {
             self.f64(x);
         }
@@ -72,6 +75,9 @@ impl Writer {
     /// 长度前缀（u32）的整数序列。
     pub fn u64s(&mut self, v: &[u64]) {
         self.len(v.len());
+        #[cfg(target_endian = "little")]
+        fast_le::extend_le_bytes(&mut self.buf, v);
+        #[cfg(not(target_endian = "little"))]
         for &x in v {
             self.u64(x);
         }
@@ -142,12 +148,32 @@ impl<'a> Reader<'a> {
 
     pub fn f64s(&mut self) -> Result<Vec<f64>, DecodeError> {
         let n = self.len(size_of::<f64>())?;
-        (0..n).map(|_| self.f64()).collect()
+        #[cfg(target_endian = "little")]
+        {
+            let byte_len = n * size_of::<f64>();
+            let (head, rest) = self.buf.split_at(byte_len);
+            self.buf = rest;
+            Ok(fast_le::read_le_vec(head, n))
+        }
+        #[cfg(not(target_endian = "little"))]
+        {
+            (0..n).map(|_| self.f64()).collect()
+        }
     }
 
     pub fn u64s(&mut self) -> Result<Vec<u64>, DecodeError> {
         let n = self.len(size_of::<u64>())?;
-        (0..n).map(|_| self.u64()).collect()
+        #[cfg(target_endian = "little")]
+        {
+            let byte_len = n * size_of::<u64>();
+            let (head, rest) = self.buf.split_at(byte_len);
+            self.buf = rest;
+            Ok(fast_le::read_le_vec(head, n))
+        }
+        #[cfg(not(target_endian = "little"))]
+        {
+            (0..n).map(|_| self.u64()).collect()
+        }
     }
 
     pub fn bytes(&mut self) -> Result<&'a [u8], DecodeError> {
@@ -155,6 +181,52 @@ impl<'a> Reader<'a> {
         let (head, rest) = self.buf.split_at(n);
         self.buf = rest;
         Ok(head)
+    }
+}
+
+#[cfg(target_endian = "little")]
+#[allow(unsafe_code)]
+mod fast_le {
+    mod sealed {
+        pub trait Sealed {}
+        impl Sealed for f64 {}
+        impl Sealed for u64 {}
+    }
+
+    pub(super) trait LePod: Copy + sealed::Sealed {}
+    impl LePod for f64 {}
+    impl LePod for u64 {}
+
+    pub(super) fn extend_le_bytes<T: LePod>(buf: &mut Vec<u8>, src: &[T]) {
+        if src.is_empty() {
+            return;
+        }
+        let byte_len = src
+            .len()
+            .checked_mul(size_of::<T>())
+            .expect("stat slice byte len overflow");
+        // SAFETY: #[cfg(target_endian = "little")] 下 f64/u64 内存布局与小端线缆字节完全一致且无填充字节；
+        // src 为有效切片，转为对齐要求为 1 的 &[u8] 满足 slice::from_raw_parts 全部前提。
+        let bytes = unsafe { std::slice::from_raw_parts(src.as_ptr().cast::<u8>(), byte_len) };
+        buf.extend_from_slice(bytes);
+    }
+
+    pub(super) fn read_le_vec<T: LePod>(src: &[u8], n: usize) -> Vec<T> {
+        if n == 0 {
+            return Vec::new();
+        }
+        let byte_len = n * size_of::<T>();
+        debug_assert_eq!(src.len(), byte_len);
+        let mut out = Vec::<T>::with_capacity(n);
+        // SAFETY: (1) #[cfg(target_endian = "little")] 下小端字节可按位解释为 f64/u64（对 64 位任意位模式均合法）；
+        // (2) src.len() == byte_len 且 out 至少有 n 个 T 的已分配容量，两者区域不重叠；
+        // (3) copy_nonoverlapping 使用对齐为 1 的 u8 指针，即使输入 &[u8] 未按 8 字节对齐也无对齐 UB；
+        // (4) 拷贝完成后 out[0..n] 全部字节已完全初始化，此时 set_len(n) 安全。
+        unsafe {
+            std::ptr::copy_nonoverlapping(src.as_ptr(), out.as_mut_ptr().cast::<u8>(), byte_len);
+            out.set_len(n);
+        }
+        out
     }
 }
 
