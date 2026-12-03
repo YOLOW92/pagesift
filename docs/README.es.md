@@ -37,6 +37,10 @@ Alternativa o complemento para: **Firecrawl** (API v1/v2 autoalojada), **Jina Re
 
 [**Proxy-Seller**](https://proxy-seller.com/?partner=9CCCBD6151334AC0) patrocina pagesift: IP de proxy residenciales, ISP y de centro de datos (IPv4/IPv6), más de 220 ubicaciones, soporte 24/7. Use el código `PAGESIFT` para un 15 % de descuento en proxies ISP / IPv4 / residenciales.
 
+<a href="https://byteful.com/?utm_source=github&amp;utm_medium=github-sponsor&amp;utm_campaign=pagesift_github_sponsorship"><img src="https://raw.githubusercontent.com/YOLOW92/pagesift/main/docs/assets/sponsor-byteful.png" alt="Byteful: ethical residential, mobile, ISP and datacenter proxies, promo code PAGESIFT10" width="720" /></a>
+
+[**Byteful**](https://byteful.com/?utm_source=github&utm_medium=github-sponsor&utm_campaign=pagesift_github_sponsorship) ofrece proxies éticos residenciales, móviles, ISP y de centro de datos, además de herramientas de scraping y automatización con IA. Use el código `PAGESIFT10`: 10 % de descuento en proxies residenciales.
+
 <!-- section: facts -->
 ## De un vistazo
 
