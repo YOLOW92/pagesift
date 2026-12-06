@@ -11,6 +11,7 @@ pub(crate) fn run(command: Command, mut cfg: pagesift::config::Config) -> Result
             public_url,
             data_dir,
             no_cache,
+            mode,
             role,
             allow,
         } => runtime()?.block_on(async move {
@@ -18,7 +19,13 @@ pub(crate) fn run(command: Command, mut cfg: pagesift::config::Config) -> Result
             if data_dir.is_some() {
                 cfg.cache.dir = data_dir;
             }
-            let role = cfg.cluster.role(role.as_deref())?;
+            let mode_env = std::env::var("PAGESIFT_MODE").ok();
+            let (_runtime_mode, role) = resolve_runtime_and_role(
+                mode.as_deref(),
+                mode_env.as_deref(),
+                role.as_deref(),
+                &cfg.cluster,
+            )?;
             // 网关的账本日志和温备回放的日志都放在数据目录的存储里
             let journal = match role {
                 Role::Gateway => cfg
@@ -62,10 +69,36 @@ pub(crate) fn run(command: Command, mut cfg: pagesift::config::Config) -> Result
                 tokio::spawn(async move { probe.probe_browsers().await });
             }
             if role == Role::Worker {
+                let cuda_visible = std::env::var("CUDA_VISIBLE_DEVICES").ok();
+                let gpu_masked = cuda_visible.as_deref().is_some_and(|v| v.trim().is_empty());
+                let gpu_mode = cfg.gpu_mode()?;
+                let (gpu_enabled, gpu_index) = if gpu_masked
+                    || pagesift_gpu::disabled_by_env().is_some()
+                    || matches!(gpu_mode, pagesift::config::GpuMode::Off)
+                {
+                    (false, 0)
+                } else {
+                    match cfg.ocr_device()? {
+                        (pagesift_ocr::device::Device::Gpu { index }, _) => (true, index),
+                        _ => (false, 0),
+                    }
+                };
+                let has_explicit_browser = cfg.browser.path.as_ref().is_some_and(|p| p.exists())
+                    || cfg
+                        .browser
+                        .remote
+                        .as_deref()
+                        .is_some_and(|r| !r.is_empty());
+                let browser_disabled = cfg.browser.max_browsers == Some(0);
                 let opts = pagesift::cluster::WorkerOptions {
                     gateways: cfg.cluster.gateways.clone(),
                     link: cfg.cluster.link()?,
                     task_prior: page_budget,
+                    data_dir: Some(cfg.data_dir()),
+                    gpu_enabled,
+                    gpu_index,
+                    has_explicit_browser,
+                    browser_disabled,
                 };
                 eprintln!(
                     "pagesift worker {} (gateways: {})",
@@ -353,5 +386,145 @@ fn print_report(v: &serde_json::Value, indent: &str) {
             }
         }
         other => println!("{indent}{other}"),
+    }
+}
+
+/// 解析运行模式（`standalone` / `server`）与集群角色，并检查参数冲突。
+///
+/// - 显式 `--mode standalone` 或 `PAGESIFT_MODE=standalone`：覆盖 `[cluster] role`，强制单机无集群开销；
+/// - 显式 `--mode server` 或 `PAGESIFT_MODE=server`：禁止 `standalone`/`all`，未给 `--role` 时从 `[cluster]` 推断；
+/// - 省略 `--mode` 与 `PAGESIFT_MODE` 时保持既有 `[cluster]` 行为完全向后兼容。
+pub(crate) fn resolve_runtime_and_role(
+    mode_cli: Option<&str>,
+    mode_env: Option<&str>,
+    role_cli: Option<&str>,
+    cluster: &pagesift::config::Cluster,
+) -> Result<(pagesift_cluster::RuntimeMode, pagesift::config::Role)> {
+    use pagesift::config::Role;
+    use pagesift_cluster::RuntimeMode;
+
+    let effective_mode = mode_cli.or(mode_env.map(str::trim).filter(|s| !s.is_empty()));
+    match effective_mode {
+        None => {
+            let role = cluster.role(role_cli)?;
+            let rt = if role == Role::Standalone {
+                RuntimeMode::Standalone
+            } else {
+                RuntimeMode::Server
+            };
+            Ok((rt, role))
+        }
+        Some("standalone") => {
+            if let Some(r) = role_cli
+                && Role::parse(r)? != Role::Standalone
+            {
+                anyhow::bail!("--mode standalone conflicts with --role {r}");
+            }
+            Ok((RuntimeMode::Standalone, Role::Standalone))
+        }
+        Some("server") => {
+            if let Some(r) = role_cli {
+                let parsed = Role::parse(r)?;
+                if parsed == Role::Standalone {
+                    anyhow::bail!("--mode server conflicts with --role {r}");
+                }
+                return Ok((RuntimeMode::Server, parsed));
+            }
+            if let Some(r) = cluster.role.as_deref() {
+                let parsed = Role::parse(r)?;
+                if parsed != Role::Standalone {
+                    return Ok((RuntimeMode::Server, parsed));
+                }
+            }
+            let inferred = if cluster.primary.is_some() {
+                Role::Standby
+            } else if !cluster.gateways.is_empty() {
+                Role::Worker
+            } else if cluster.listen.is_some() || !cluster.workers.is_empty() {
+                Role::Gateway
+            } else {
+                anyhow::bail!(
+                    "--mode server requires --role (gateway|worker|standby) or [cluster] configuration (listen/gateways/primary)"
+                );
+            };
+            Ok((RuntimeMode::Server, inferred))
+        }
+        Some(other) => {
+            anyhow::bail!("unknown mode {other:?} (expected standalone or server)");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_runtime_and_role;
+    use pagesift::config::{Cluster, Role};
+    use pagesift_cluster::RuntimeMode;
+
+    #[test]
+    fn mode_standalone_overrides_cluster_role_in_config() {
+        let cluster = Cluster {
+            role: Some("gateway".into()),
+            listen: Some("0.0.0.0:7700".into()),
+            ..Default::default()
+        };
+        let (rt, role) =
+            resolve_runtime_and_role(Some("standalone"), None, None, &cluster).unwrap();
+        assert_eq!(rt, RuntimeMode::Standalone);
+        assert_eq!(role, Role::Standalone);
+
+        let (rt_env, role_env) =
+            resolve_runtime_and_role(None, Some("standalone"), None, &cluster).unwrap();
+        assert_eq!(rt_env, RuntimeMode::Standalone);
+        assert_eq!(role_env, Role::Standalone);
+    }
+
+    #[test]
+    fn mode_and_role_conflicts_are_rejected() {
+        let cluster = Cluster::default();
+        assert!(
+            resolve_runtime_and_role(Some("standalone"), None, Some("worker"), &cluster).is_err()
+        );
+        assert!(
+            resolve_runtime_and_role(Some("server"), None, Some("standalone"), &cluster).is_err()
+        );
+        assert!(resolve_runtime_and_role(Some("server"), None, Some("all"), &cluster).is_err());
+        assert!(resolve_runtime_and_role(Some("invalid"), None, None, &cluster).is_err());
+    }
+
+    #[test]
+    fn mode_server_infers_non_standalone_role_and_omitted_keeps_compat() {
+        let worker_cfg = Cluster {
+            gateways: vec!["127.0.0.1:7700".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_runtime_and_role(Some("server"), None, None, &worker_cfg).unwrap(),
+            (RuntimeMode::Server, Role::Worker)
+        );
+
+        let gw_cfg = Cluster {
+            listen: Some("0.0.0.0:7700".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_runtime_and_role(Some("server"), None, None, &gw_cfg).unwrap(),
+            (RuntimeMode::Server, Role::Gateway)
+        );
+
+        let standby_cfg = Cluster {
+            primary: Some("127.0.0.1:7700".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_runtime_and_role(Some("server"), None, None, &standby_cfg).unwrap(),
+            (RuntimeMode::Server, Role::Standby)
+        );
+
+        // Omitted --mode preserves default standalone when [cluster] has no role
+        assert_eq!(
+            resolve_runtime_and_role(None, None, None, &Cluster::default()).unwrap(),
+            (RuntimeMode::Standalone, Role::Standalone)
+        );
     }
 }

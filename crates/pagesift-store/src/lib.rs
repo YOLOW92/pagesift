@@ -18,6 +18,7 @@
 //! 何时 fsync 由 [`SyncPolicy`] 决定。同一个目录同一时间只能被一个进程打开。
 
 mod cache;
+pub mod compute;
 pub mod context;
 mod engine;
 mod graph;
@@ -25,8 +26,11 @@ mod graph;
 mod graph_tests;
 mod index;
 mod items;
+pub mod mesh;
+mod ns15;
 mod record;
 pub mod resolve;
+pub mod runtime;
 mod selectors;
 mod snapshot;
 pub mod sync;
@@ -43,6 +47,7 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub use cache::{Cache, CacheEntry, CacheLookup, CachePolicy};
+pub use compute::ComputeStore;
 pub use context::{
     ContextCommitOutcome, ContextCommitRequest, ContextSourceMeta, ContextStore,
     DEFAULT_DELTA_POLL_LIMIT, DeltaWindowBatch, MAX_CONTEXT_DELTAS_PER_SOURCE,
@@ -56,10 +61,15 @@ pub use graph::{
     VersionBundleRequest, VersionCommitOutcome, VersionCommitRequest,
 };
 pub use items::Items;
+pub use mesh::MeshStore;
+pub use ns15::{
+    CasOutcome, MAX_PAYLOAD_BYTES, StoreWriteOp, decode_zstd_payload, encode_zstd_payload,
+};
 pub use resolve::{
     MAX_CONCLUSION_REVISIONS, MAX_CONCLUSIONS_PER_TENANT, MAX_RESOLVE_EVENTS, ResolveCommitOutcome,
     ResolveSourceCheckpoint, ResolveStore, ResolveStoreMeta,
 };
+pub use runtime::RuntimeStore;
 pub use selectors::{SelectorEntry, Selectors};
 pub use snapshot::{ContentHash, SnapshotMeta, SnapshotPut, Snapshots};
 pub use sync::{

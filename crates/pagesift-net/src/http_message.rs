@@ -77,7 +77,7 @@ pub fn parse_response(raw: &[u8], max: usize) -> Result<HttpMessage, String> {
 }
 
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    hay.windows(needle.len()).position(|w| w == needle)
+    crate::simd::find_subslice(hay, needle)
 }
 
 /// 去掉分块传输编码；格式坏了时返回已解出的部分（`Err`）。

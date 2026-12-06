@@ -227,6 +227,46 @@ pub fn is_public_ip(ip: IpAddr) -> bool {
     }
 }
 
+/// 远程 CDP 端点允许的标准环回地址（`127.0.0.0/8`、`::1` 及 IPv4-mapped `::ffff:127.0.0.0/8`）。
+pub(crate) fn is_loopback_remote_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback(),
+        IpAddr::V6(v6) => {
+            v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+        }
+    }
+}
+
+/// 远程 CDP 端点强制禁止的链路本地（云元数据）、未指定与组播/广播地址（含 IPv4-mapped / IPv4-compatible / NAT64 / 6to4 内嵌）。
+pub(crate) fn is_hard_blocked_remote_ip(ip: IpAddr) -> bool {
+    let v4_blocked = |v4: Ipv4Addr| {
+        v4.is_link_local() || v4.octets()[0] == 0 || v4.is_multicast() || v4.is_broadcast()
+    };
+    match ip {
+        IpAddr::V4(v4) => v4_blocked(v4),
+        IpAddr::V6(v6) => {
+            if v6.is_unspecified() || v6.is_multicast() {
+                return true;
+            }
+            // [协议] RFC 4291 §2.5.6：fe80::/10 链路本地单播前缀（前 10 位为 1111_1110_10）
+            if (v6.segments()[0] & 0xffc0) == 0xfe80 {
+                return true;
+            }
+            if let Some(v4) = v6.to_ipv4_mapped().or_else(|| embedded_v4(v6)) {
+                return v4_blocked(v4);
+            }
+            let segs = v6.segments();
+            // [协议] RFC 4291 §2.5.5.1：已废弃的 IPv4 兼容 IPv6 前缀 ::/96（前 6 段全 0，排除 ::1 与 ::）
+            if !v6.is_loopback() && !v6.is_unspecified() && segs[..6] == [0; 6] {
+                // [协议] 将 ::/96 末两段 16 位组合为 32 位 IPv4 地址
+                let v4 = Ipv4Addr::from((u32::from(segs[6]) << 16) | u32::from(segs[7]));
+                return v4_blocked(v4);
+            }
+            false
+        }
+    }
+}
+
 /// 非公网 IPv4 网段（网络号, 前缀长度）。[`is_public_ip`] 和 Lightpanda 的 `--block-cidrs`
 /// 屏蔽清单（见 [`non_public_cidrs`]、engine.rs）都由这张表生成，两边改动只改这里即可保持同步。
 const NON_PUBLIC_V4: &[([u8; 4], u8)] = &[
@@ -662,5 +702,42 @@ mod tests {
         let mut main = req("https://doubleclick.net/", "Document");
         main.is_main_document = true;
         assert!(b.reason(&main).is_none());
+    }
+
+    #[test]
+    fn hard_blocked_remote_ip_covers_ipv4_compatible_v6() {
+        for blocked in [
+            "169.254.169.254",
+            "0.0.0.0",
+            "224.0.0.1",
+            "255.255.255.255",
+            "::",
+            "fe80::1",
+            "::ffff:169.254.169.254",
+            "64:ff9b::169.254.169.254",
+            "2002:a9fe:a9fe::1",
+            "::a9fe:a9fe",
+            "::169.254.169.254",
+            "::0.0.0.2",
+            "::224.0.0.1",
+            "::255.255.255.255",
+        ] {
+            assert!(
+                is_hard_blocked_remote_ip(blocked.parse().unwrap()),
+                "{blocked} should be hard-blocked"
+            );
+        }
+        for allowed in [
+            "127.0.0.1",
+            "::1",
+            "::ffff:127.0.0.1",
+            "8.8.8.8",
+            "10.0.0.1",
+        ] {
+            assert!(
+                !is_hard_blocked_remote_ip(allowed.parse().unwrap()),
+                "{allowed} should not be hard-blocked"
+            );
+        }
     }
 }

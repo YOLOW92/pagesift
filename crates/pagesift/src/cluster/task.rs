@@ -4,9 +4,9 @@
 //! 工人原样带回，网关据此把结果交给等待它的请求，不需要先拿到账本分配的任务编号
 //! （提交和交付之间没有竞争窗口），也认不出的结果（上一次运行留下的、请求已取消的）直接丢弃。
 
-use pagesift_api::types::{Document, ScrapeOptions};
+use pagesift_api::types::{Document, PdfParser, ScrapeOptions};
 use pagesift_api::{ApiError, ErrorCode};
-use pagesift_cluster::SiteKey;
+use pagesift_cluster::{IsaFlags, SiteKey, TaskResourceNeed, WorkloadClass};
 use pagesift_policy::RobotsMode;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -239,6 +239,99 @@ pub(crate) fn class_of(opts: &ScrapeOptions) -> u32 {
     }
 }
 
+/// 推导任务的异构资源需求（`SPEC-R3-02`）：用于服务端自适应路由与 `< 1 GiB` 边缘节点保护。
+pub(crate) fn resource_need_of(kind: &str, url: &str, opts: &ScrapeOptions) -> TaskResourceNeed {
+    // [策略] 各类任务最低可用内存门限（MiB）
+    const RAM_BROWSER_MB: u64 = 768;
+    const RAM_OCR_MB: u64 = 1024;
+    // [策略] PDF 解析与图像解码最低预留内存（MiB）
+    const RAM_HEAVY_PDF_MB: u64 = 512;
+    // [策略] 图谱抽取 / BM25 过滤 / 文档解析最低预留内存（MiB）
+    const RAM_CPU_PARSE_MB: u64 = 256;
+    // [策略] 集群状态同步任务最低预留内存（MiB）
+    const RAM_SYNC_MB: u64 = 128;
+    // [策略] 轻量 HTTP 页面抓取最低预留内存（MiB）
+    const RAM_LIGHT_EDGE_MB: u64 = 64;
+
+    let path_lower = url
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(url)
+        .to_ascii_lowercase();
+    let needs_browser = opts.engine.as_deref() == Some("browser")
+        || !opts.actions.is_empty()
+        || opts.respond_timing.as_deref().is_some_and(|t| t != "html");
+    if needs_browser {
+        return TaskResourceNeed {
+            min_ram_mb: RAM_BROWSER_MB,
+            preferred_isa: IsaFlags::AVX2,
+            requires_gpu: false,
+            min_vram_mb: 0,
+            requires_browser: true,
+            workload_class: WorkloadClass::BrowserRender,
+        };
+    }
+
+    let wants_ocr = PdfParser::from_parsers(opts.parsers.as_ref())
+        .ok()
+        .is_some_and(|p| p.mode.as_deref() == Some("ocr"));
+    if wants_ocr {
+        return TaskResourceNeed {
+            min_ram_mb: RAM_OCR_MB,
+            preferred_isa: IsaFlags::AVX2 | IsaFlags::AVX512F,
+            requires_gpu: false,
+            min_vram_mb: 0,
+            requires_browser: false,
+            workload_class: WorkloadClass::GpuOcr,
+        };
+    }
+
+    if path_lower.ends_with(".pdf") {
+        return TaskResourceNeed {
+            min_ram_mb: RAM_HEAVY_PDF_MB,
+            preferred_isa: IsaFlags::AVX2 | IsaFlags::AVX512F,
+            requires_gpu: false,
+            min_vram_mb: 0,
+            requires_browser: false,
+            workload_class: WorkloadClass::HeavyCompute,
+        };
+    }
+
+    let is_office = [".docx", ".xlsx", ".pptx", ".epub", ".odt"]
+        .iter()
+        .any(|ext| path_lower.ends_with(ext));
+    if is_office || opts.graph.is_some() || opts.query_filter.is_some() || opts.chunking.is_some() {
+        return TaskResourceNeed {
+            min_ram_mb: RAM_CPU_PARSE_MB,
+            preferred_isa: IsaFlags::AVX2,
+            requires_gpu: false,
+            min_vram_mb: 0,
+            requires_browser: false,
+            workload_class: WorkloadClass::CpuParse,
+        };
+    }
+
+    if kind == "sync" {
+        return TaskResourceNeed {
+            min_ram_mb: RAM_SYNC_MB,
+            preferred_isa: IsaFlags::NONE,
+            requires_gpu: false,
+            min_vram_mb: 0,
+            requires_browser: false,
+            workload_class: WorkloadClass::MeshSync,
+        };
+    }
+
+    TaskResourceNeed {
+        min_ram_mb: RAM_LIGHT_EDGE_MB,
+        preferred_isa: IsaFlags::NONE,
+        requires_gpu: false,
+        min_vram_mb: 0,
+        requires_browser: false,
+        workload_class: WorkloadClass::LightEdge,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,5 +406,38 @@ mod tests {
             site_of("https://a.example.com/"),
             site_of("https://example.org/")
         );
+    }
+
+    #[test]
+    fn resource_need_classifies_workloads() {
+        let http_opts: ScrapeOptions =
+            serde_json::from_value(serde_json::json!({"engine": "http"})).unwrap();
+        let light = resource_need_of("scrape", "https://example.com/article", &http_opts);
+        assert_eq!(light.workload_class, WorkloadClass::LightEdge);
+        assert!(!light.requires_browser);
+        assert_eq!(light.min_ram_mb, 64);
+
+        let browser_opts: ScrapeOptions =
+            serde_json::from_value(serde_json::json!({"engine": "browser"})).unwrap();
+        let br = resource_need_of("scrape", "https://spa.example.com/", &browser_opts);
+        assert_eq!(br.workload_class, WorkloadClass::BrowserRender);
+        assert!(br.requires_browser);
+
+        let pdf = resource_need_of("scrape", "https://example.com/paper.PDF?dl=1", &http_opts);
+        assert_eq!(pdf.workload_class, WorkloadClass::HeavyCompute);
+        assert!(pdf.preferred_isa.contains(IsaFlags::AVX2));
+
+        let ocr_opts: ScrapeOptions = serde_json::from_value(serde_json::json!({
+            "parsers": [{"type": "pdf", "mode": "ocr"}]
+        }))
+        .unwrap();
+        let ocr = resource_need_of("scrape", "https://example.com/scan.pdf", &ocr_opts);
+        assert_eq!(ocr.workload_class, WorkloadClass::GpuOcr);
+        assert_eq!(ocr.min_ram_mb, 1024);
+
+        let graph_opts: ScrapeOptions =
+            serde_json::from_value(serde_json::json!({"graph": true})).unwrap();
+        let parse = resource_need_of("scrape", "https://example.com/doc", &graph_opts);
+        assert_eq!(parse.workload_class, WorkloadClass::CpuParse);
     }
 }

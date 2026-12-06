@@ -1,4 +1,4 @@
-//! Unified structure-preserving [`KnowledgeUnit`] scanner bridging Markdown AST, `yolowhtml 0.1.2`
+//! Unified structure-preserving [`KnowledgeUnit`] scanner bridging Markdown AST, `yolowhtml 0.2.0`
 //! table `<caption>` / `<figcaption>` conventions, PDF page markers, and `DataGraph` claims/evidence.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -89,7 +89,7 @@ pub fn extract_units_from_document(input: &UnitBuildInput<'_>) -> Vec<KnowledgeU
         let byte_start = blk.range.start + trim_lead;
         let byte_end = byte_start + trimmed.len();
 
-        // Pair leading `Table N:` / caption paragraph emitted by `yolowhtml 0.1.2` with an immediately following Table!
+        // Pair leading `Table N:` / caption paragraph emitted by `yolowhtml 0.2.0` with an immediately following Table!
         if blk.kind == AstKind::Text
             && idx + 1 < ast.blocks.len()
             && ast.blocks[idx + 1].kind == AstKind::Table
@@ -434,7 +434,7 @@ fn hash_unit_content(
 }
 
 fn looks_like_table_caption(trimmed: &str) -> bool {
-    // [策略] 单行且长度 <= 240 字节的表题前缀（对齐 yolowhtml 0.1.2 `<caption>` 渲染形态）
+    // [策略] 单行且长度 <= 240 字节的表题前缀（对齐 yolowhtml 0.2.0 `<caption>` 渲染形态）
     if trimmed.contains('\n') || trimmed.len() > 240 {
         return false;
     }

@@ -11,6 +11,10 @@
 //! assert_eq!(paragraphs, ["Fish & chips", "Peas"]);
 //! ```
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
+#![deny(unsafe_op_in_unsafe_fn)]
 
 pub use yolowhtml_dom::*;
+
+#[cfg(test)]
+mod m1_2b_tests;

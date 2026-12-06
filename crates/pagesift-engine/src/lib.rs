@@ -1,7 +1,8 @@
 //! pagesift 的引擎：单页抓取的完整流程（HTTP、渲染、渲染决策、PDF/Office、结果组装）和爬取循环。
 //! 命令行、HTTP 服务、多服务器接线在上层的 `pagesift` crate；这里不依赖它们。
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
+#![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod change;
 pub mod context;

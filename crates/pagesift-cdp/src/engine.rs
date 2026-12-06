@@ -46,7 +46,7 @@ impl EngineKind {
 
     pub fn parse(s: &str) -> Option<EngineKind> {
         match s.to_ascii_lowercase().as_str() {
-            "chrome" | "chromium" => Some(EngineKind::Chrome),
+            "chrome" | "chromium" | "edge" => Some(EngineKind::Chrome),
             "lightpanda" => Some(EngineKind::Lightpanda),
             "moli" => Some(EngineKind::Moli),
             _ => None,
@@ -200,13 +200,15 @@ fn serve_args() -> Vec<String> {
 /// 包管理器装的叫 `lightpanda`；从 GitHub 下载的发行版文件名带平台。
 const LIGHTPANDA_NAMES: &[&str] = &[
     "lightpanda",
+    "lightpanda.exe",
     "lightpanda-x86_64-linux",
     "lightpanda-aarch64-linux",
     "lightpanda-aarch64-macos",
     "lightpanda-x86_64-macos",
+    "lightpanda-x86_64-windows.exe",
 ];
-const MOLI_NAMES: &[&str] = &["moli"];
-const HEADLESS_SHELL_NAMES: &[&str] = &["chrome-headless-shell"];
+const MOLI_NAMES: &[&str] = &["moli", "moli.exe"];
+const HEADLESS_SHELL_NAMES: &[&str] = &["chrome-headless-shell", "chrome-headless-shell.exe"];
 
 /// 本机能找到的内核，按默认优先级：Lightpanda、moli、chrome-headless-shell、Chrome/Chromium。
 /// 每种内核只取第一个。
@@ -272,18 +274,26 @@ pub fn engine_chain_with_allow(
                 return vec![c];
             }
             let mut chain = vec![with(kind, p.clone())];
-            chain.extend(
-                detect_engines()
-                    .into_iter()
-                    .filter(|(k, q)| *k != kind && q != p)
-                    .map(|(k, q)| fallback(with(k, q), base)),
-            );
+            if launch::executable_exists(p) {
+                chain.extend(
+                    detect_engines()
+                        .into_iter()
+                        .filter(|(k, q)| *k != kind && q != p)
+                        .map(|(k, q)| fallback(with(k, q), base)),
+                );
+            }
             chain
         }
         BrowserSource::Auto => {
-            let found = detect_engines();
+            let mut found = detect_engines();
             if found.is_empty() || base.args_override.is_some() {
                 return vec![base.clone()];
+            }
+            if let Some(pref) = base.engine
+                && let Some(pos) = found.iter().position(|(k, _)| *k == pref)
+            {
+                let chosen = found.remove(pos);
+                found.insert(0, chosen);
             }
             found
                 .into_iter()
@@ -420,5 +430,19 @@ mod tests {
         assert_eq!(chain.len(), 1);
         assert_eq!(chain[0].engine, Some(EngineKind::Lightpanda));
         assert_eq!(chain[0].max_tabs_per_browser, 1);
+    }
+
+    #[test]
+    fn nonexistent_executable_stays_single_element_without_fallback() {
+        let missing = PoolConfig {
+            source: BrowserSource::Executable("/definitely/missing/pagesift-custom-browser".into()),
+            ..PoolConfig::default()
+        };
+        let chain = engine_chain(&missing, false);
+        assert_eq!(chain.len(), 1);
+        assert_eq!(
+            chain[0].source,
+            BrowserSource::Executable("/definitely/missing/pagesift-custom-browser".into())
+        );
     }
 }

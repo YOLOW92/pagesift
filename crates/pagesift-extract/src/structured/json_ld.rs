@@ -1,8 +1,11 @@
 //! 纯 Rust 递归 JSON-LD 解析与实体抽取引擎。
 //! 完整支持 `@graph`、`mainEntity`、嵌套对象递归展开及跨节点依赖。
 
-use pagesift_html::{Html, Tag};
+use pagesift_html::{Html, NodeRef, Tag};
 use serde_json::{Map, Value};
+
+// [策略] DOM 显式遍历栈初始容量
+const STACK_INIT_CAP: usize = 64;
 
 /// JSON-LD extraction result along with count of unparseable script blocks.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -11,7 +14,7 @@ pub struct JsonLdExtraction {
     pub malformed: usize,
 }
 
-fn ld_json_script_body(node: pagesift_html::NodeRef<'_>) -> Option<String> {
+fn ld_json_script_body(node: NodeRef<'_>) -> Option<String> {
     if node.tag() != Some(Tag::Script) {
         return None;
     }
@@ -24,23 +27,44 @@ fn ld_json_script_body(node: pagesift_html::NodeRef<'_>) -> Option<String> {
     is_ld_json.then(|| node.text())
 }
 
+fn visit_ld_json_scripts(html: &Html<'_>, mut f: impl FnMut(&str)) {
+    let skip_body = !html.has_body_meta();
+    let mut stack: Vec<NodeRef<'_>> = Vec::with_capacity(STACK_INIT_CAP);
+    stack.push(html.root());
+    while let Some(parent) = stack.pop() {
+        let base = stack.len();
+        for node in parent.children() {
+            let Some(el) = node.as_element() else {
+                continue;
+            };
+            match el.tag() {
+                Tag::Body if skip_body => continue,
+                Tag::Style | Tag::Svg => continue,
+                Tag::Script => {
+                    if let Some(raw_text) = ld_json_script_body(node) {
+                        let trimmed = raw_text.trim();
+                        if !trimmed.is_empty() {
+                            f(trimmed);
+                        }
+                    }
+                }
+                _ => stack.push(node),
+            }
+        }
+        stack[base..].reverse();
+    }
+}
+
 /// Extract all JSON-LD entities and count `<script type="application/ld+json">` blocks that fail JSON parsing.
 pub fn extract_json_ld_with_diagnostics(html: &Html<'_>) -> JsonLdExtraction {
     let mut out = JsonLdExtraction::default();
 
-    for node in html.root().descendants() {
-        let Some(raw_text) = ld_json_script_body(node) else {
-            continue;
-        };
-        let trimmed = raw_text.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
+    visit_ld_json_scripts(html, |trimmed| {
         match serde_json::from_str::<Value>(trimmed) {
             Ok(val) => collect_entities(val, &mut out.items),
             Err(_) => out.malformed += 1,
         }
-    }
+    });
 
     out
 }
@@ -48,15 +72,11 @@ pub fn extract_json_ld_with_diagnostics(html: &Html<'_>) -> JsonLdExtraction {
 /// Count `<script type="application/ld+json">` blocks in a parsed DOM whose body is not valid JSON.
 pub fn count_malformed_json_ld(html: &Html<'_>) -> usize {
     let mut malformed = 0usize;
-    for node in html.root().descendants() {
-        let Some(raw_text) = ld_json_script_body(node) else {
-            continue;
-        };
-        let trimmed = raw_text.trim();
-        if !trimmed.is_empty() && serde_json::from_str::<Value>(trimmed).is_err() {
+    visit_ld_json_scripts(html, |trimmed| {
+        if serde_json::from_str::<Value>(trimmed).is_err() {
             malformed += 1;
         }
-    }
+    });
     malformed
 }
 

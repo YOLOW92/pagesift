@@ -16,18 +16,30 @@ use pagesift_store::{
     ResourceRecord, SyncTickStats,
 };
 
+use super::aux_state::{LocalTransferSample, SyncAuxState};
+use super::burst_detector::{
+    BurstObservationOutcome, compute_change_magnitude, observe_burst_and_regime,
+};
 use super::capture::{
     assess_capture_reliability, has_embedded_json_signal, is_barrier_doc,
     sync_learner_into_experience,
 };
+use super::evidence::{
+    DiffNature, SyncEvidenceClass, SyncImpactEvent, classify_diff_nature, classify_observation,
+};
 use super::inventory::{InventoryObservation, apply_observation_to_record, normalize_in_scope_url};
-use super::scheduler::{ScheduledCandidate, compute_next_due_at_ms};
+use super::propagate::{RelatedResourceIndex, trigger_related_supplemental_checks};
+use super::scheduler::{ScheduledCandidate, compute_next_due_at_ms_with_aux};
+use super::transfer::{
+    infer_structural_signature_from_url, observe_post_transfer_drift,
+    rebuild_experience_purging_drifted_family, update_structural_signature_from_doc,
+};
 use crate::frontier::Learner;
 use crate::graph::stage::StagedGraphCommit;
 
 #[path = "reconcile_stage.rs"]
 mod stage;
-pub(super) use stage::reconcile_candidate_failure;
+pub(super) use stage::reconcile_candidate_failure_with_aux;
 use stage::{insert_discovered_resource, stage_bundle_for_candidate};
 
 /// 沿重定向尾部检查仅当通向 `final_url` 的连续永久重定向链成立时返回迁移目标（C22）。
@@ -153,7 +165,9 @@ pub(super) fn reconcile_candidate_success(
     prev_state: Option<ResourceLifecycleState>,
     prev_doc_id: Option<String>,
     inventory: &mut BTreeMap<String, ResourceRecord>,
-    experience: &FamilyExperienceTable,
+    experience: &mut FamilyExperienceTable,
+    aux_state: &mut SyncAuxState,
+    related_index: &mut RelatedResourceIndex,
     learner: &mut Learner,
     graph_store: &GraphStore<'_>,
     prepared_bundles: &mut Vec<PreparedVersionBundle>,
@@ -162,6 +176,7 @@ pub(super) fn reconcile_candidate_success(
     modified_resources: &mut Vec<ResourceChangeEntry>,
     migrated_resources: &mut Vec<ResourceChangeEntry>,
     disappeared_resources: &mut Vec<ResourceChangeEntry>,
+    adapt_decisions: &mut Vec<serde_json::Value>,
 ) -> Result<(), ApiError> {
     let rec_key = cand.record.resource_key.clone();
     let status_code = doc.metadata.status_code;
@@ -195,33 +210,75 @@ pub(super) fn reconcile_candidate_success(
     }
 
     let slice = doc.graph.as_ref();
-    let (sub_blocks, noise_blocks) = slice
+    let (sub_blocks, noise_blocks, moved_blocks, total_blocks) = slice
         .and_then(|g| g.version.as_ref())
         .and_then(|v| v.diff_stats.as_ref())
-        .map_or((0, 0), |d| (d.substantive, d.noise));
+        .map_or((0, 0, 0, 1), |d| {
+            (
+                d.substantive,
+                d.noise,
+                d.moved,
+                d.new_blocks.max(d.old_blocks).max(1),
+            )
+        });
     let page_transitions = slice.map(|g| &g.claim_transitions[..]).unwrap_or(&[]);
     let claim_count = slice.map_or(0, |g| g.claims.len());
 
     let non_confirm_transition = page_transitions
         .iter()
         .any(|t| !matches!(t.kind, ClaimTransitionKind::Confirmed));
-    let substantive_changed = if unreliable {
-        false
-    } else if not_modified_304 {
-        capture_sufficient && sub_blocks > 0
-    } else if http_ok && capture_sufficient {
-        prev_doc_id.is_none() || sub_blocks > 0 || non_confirm_transition
-    } else {
-        false
-    };
-    let noise_only = !unreliable
+    let has_links = doc.links.as_ref().is_some_and(|l| !l.is_empty());
+    let has_embedded = has_embedded_json_signal(doc);
+    let md_str = doc.markdown.as_deref().unwrap_or_default();
+    let text_sig = (!unreliable && http_ok && capture_sufficient && !not_modified_304)
+        .then(|| Learner::content_signature(md_str));
+
+    let embedded_flipped = prev_doc_id.is_some() && has_embedded != cand.record.has_embedded_json;
+    let sufficient_flipped =
+        prev_doc_id.is_some() && capture_sufficient != cand.record.baseline_sufficient;
+    let text_sig_flipped = prev_doc_id.is_some()
+        && text_sig.is_some()
+        && cand.record.text_signature.is_some()
+        && text_sig != cand.record.text_signature;
+
+    let diff_nature = classify_diff_nature(
+        prev_doc_id.is_some(),
+        unreliable,
+        not_modified_304,
+        http_ok,
+        capture_sufficient,
+        sub_blocks,
+        noise_blocks,
+        moved_blocks,
+        non_confirm_transition,
+        embedded_flipped,
+        sufficient_flipped,
+        text_sig_flipped,
+    );
+    let ev_class = classify_observation(
+        spec,
+        &cand.record,
+        doc,
+        unreliable,
+        is_barrier,
+        not_modified_304,
+        capture_sufficient,
+        related_index.lineage_map(),
+    );
+    let is_retraction = matches!(
+        ev_class.evidence_class,
+        SyncEvidenceClass::GenuineRetraction { .. }
+    );
+    let substantive_changed = !is_retraction && diff_nature.is_content_substantive();
+    let noise_only = !is_retraction
+        && !unreliable
         && !not_modified_304
         && http_ok
         && capture_sufficient
         && !substantive_changed
-        && noise_blocks > 0;
+        && matches!(diff_nature, DiffNature::NoiseOnly);
 
-    if !unreliable && !not_modified_304 && http_ok && capture_sufficient {
+    if !is_retraction && !unreliable && !not_modified_304 && http_ok && capture_sufficient {
         stats.authoritative_successes += 1;
         if prev_doc_id.is_some() {
             if substantive_changed {
@@ -241,13 +298,8 @@ pub(super) fn reconcile_candidate_success(
         .record
         .valid_observation_anchor_ms()
         .map(|last| (obs_time_ms.saturating_sub(last) as f64 / 1000.0).max(1.0));
-    let has_links = doc.links.as_ref().is_some_and(|l| !l.is_empty());
-    let has_embedded = has_embedded_json_signal(doc);
-    let md_str = doc.markdown.as_deref().unwrap_or_default();
-    let text_sig = (!unreliable && http_ok && capture_sufficient && !not_modified_304)
-        .then(|| Learner::content_signature(md_str));
 
-    if !unreliable && http_ok && capture_sufficient && !not_modified_304 {
+    if !is_retraction && !unreliable && http_ok && capture_sufficient && !not_modified_304 {
         sync_learner_into_experience(learner, experience, &cand.record.url, md_str, obs_time_ms);
     }
 
@@ -279,6 +331,35 @@ pub(super) fn reconcile_candidate_success(
     let mut migrated_to_url = None;
     let mut current_state = cand.record.state;
     let mut detected_res_period = None;
+    let mut burst_outcome = BurstObservationOutcome::default();
+    let min_secs = spec.freshness.min_interval_secs.max(1) as f64;
+    let authoritative_non_retracted = !unreliable
+        && !is_barrier
+        && !is_retraction
+        && (http_ok || not_modified_304)
+        && capture_sufficient;
+
+    let mut fam_aux = aux_state
+        .families
+        .get(&fam_name)
+        .cloned()
+        .unwrap_or_default();
+    let mut res_aux = aux_state
+        .resources
+        .get(&rec_key)
+        .cloned()
+        .unwrap_or_default();
+    res_aux.last_diff_nature = Some(diff_nature);
+    res_aux.origin_root = ev_class.origin_root.clone();
+    res_aux.origin_independent = ev_class.origin_independent;
+    if is_retraction {
+        res_aux.retracted = true;
+        res_aux.retraction_reason = ev_class.soft_retraction_reason.clone();
+    } else if authoritative_non_retracted && !not_modified_304 {
+        res_aux.retracted = false;
+        res_aux.retraction_reason = None;
+    }
+
     if let Some(rec_mut) = inventory.get_mut(&rec_key) {
         migrated_to_url = apply_observation_to_record(
             spec,
@@ -309,12 +390,60 @@ pub(super) fn reconcile_candidate_success(
                 strategy_used: strategy_used.as_str().to_string(),
             },
         );
-        if !unreliable && http_ok && capture_sufficient {
-            detected_res_period = rec_mut
-                .learn
-                .detected_period()
-                .map(|p| (p.mean_secs, p.std_secs));
+        if is_retraction {
+            rec_mut.state = ResourceLifecycleState::ConfirmedGone;
+            rec_mut.confirmed_gone_at_ms.get_or_insert(obs_time_ms);
+            rec_mut.consecutive_failures = 0;
         }
+        if authoritative_non_retracted {
+            burst_outcome = observe_burst_and_regime(
+                &mut fam_aux,
+                &mut res_aux,
+                Some(rec_mut),
+                min_secs,
+                obs_time_ms,
+                dt_secs.unwrap_or(min_secs),
+                diff_nature,
+                sub_blocks,
+                total_blocks,
+                page_transitions.len(),
+                cand.record.claim_count,
+                step_cost_ms,
+                not_modified_304,
+            );
+            if !burst_outcome.regime_shifted_up {
+                detected_res_period = rec_mut
+                    .learn
+                    .detected_period()
+                    .map(|p| (p.mean_secs, p.std_secs));
+            }
+        }
+    }
+
+    if burst_outcome.regime_shifted_up
+        || burst_outcome.regime_shifted_down
+        || burst_outcome.latency_shifted
+    {
+        adapt_decisions.push(serde_json::json!({
+            "family": fam_name,
+            "resourceKey": rec_key,
+            "action": if burst_outcome.regime_shifted_up {
+                "burst_regime_shift_up"
+            } else if burst_outcome.regime_shifted_down {
+                "burst_regime_shift_down"
+            } else {
+                "latency_regime_shift"
+            },
+            "burstActive": fam_aux.burst_active || res_aux.burst_active,
+            "regimeEpoch": res_aux.regime_epoch,
+        }));
+    }
+
+    if !is_retraction && !unreliable && http_ok && capture_sufficient && !not_modified_304 {
+        let sig = fam_aux.structural_sig.get_or_insert_with(|| {
+            infer_structural_signature_from_url(&cand.record.url, cand.record.role)
+        });
+        update_structural_signature_from_doc(sig, doc, cand.record.role, has_embedded);
     }
 
     let encountered_barrier = if is_barrier {
@@ -325,6 +454,18 @@ pub(super) fn reconcile_candidate_success(
         None
     };
 
+    let obs_http_sufficient = http_meta
+        .filter(|m| m.http_ok && !m.not_modified_304 && !m.http_unreliable)
+        .map(|m| m.sufficient);
+    let obs_browser_gain = browser_gain_obs.filter(|_| !exec.browser_unreliable);
+    let obs_embedded_json = http_meta
+        .filter(|m| m.http_ok && !m.not_modified_304 && !m.http_unreliable)
+        .map(|m| m.has_embedded_json);
+    let obs_http_cost = http_meta
+        .filter(|m| !m.http_unreliable)
+        .map(|m| m.http_cost_ms);
+    let obs_browser_failed = exec.browser_failed.map(|f| f || exec.browser_unreliable);
+
     // 独立判断 HTTP 模态与 Browser 模态可靠性：
     // - HTTP 可靠信号由 http_meta.http_unreliable 单独控制，不因 Browser 成功/失败或不可靠而连坐或误信任；
     // - Browser 增益仅在 HTTP 与 Browser 均可靠时进入统计。
@@ -333,24 +474,22 @@ pub(super) fn reconcile_candidate_success(
         exec.tenant_id.as_deref(),
         &FamilyObservation {
             observed_at_ms: obs_time_ms,
-            http_sufficient: http_meta
-                .filter(|m| m.http_ok && !m.not_modified_304 && !m.http_unreliable)
-                .map(|m| m.sufficient),
-            browser_gain: browser_gain_obs.filter(|_| !exec.browser_unreliable),
+            http_sufficient: obs_http_sufficient,
+            browser_gain: obs_browser_gain,
             conditional_hit: (!unreliable
                 && strategy_used == AcquisitionStrategy::ConditionalHttp
                 && http_ok)
                 .then_some(not_modified_304 && capture_sufficient),
-            embedded_json_observed: http_meta
-                .filter(|m| m.http_ok && !m.not_modified_304 && !m.http_unreliable)
-                .map(|m| m.has_embedded_json),
-            substantive_change: (!unreliable
+            embedded_json_observed: obs_embedded_json,
+            substantive_change: (!is_retraction
+                && !unreliable
                 && http_ok
                 && capture_sufficient
                 && prev_doc_id.is_some())
             .then(|| dt_secs.map(|dt| (dt, substantive_changed)))
             .flatten(),
-            yielded_claims_or_links: (!unreliable
+            yielded_claims_or_links: (!is_retraction
+                && !unreliable
                 && http_ok
                 && capture_sufficient
                 && !not_modified_304)
@@ -360,11 +499,9 @@ pub(super) fn reconcile_candidate_success(
             unreliable_observation: unreliable,
             used_browser: exec.used_browser,
             is_304: not_modified_304 && capture_sufficient,
-            http_cost_ms: http_meta
-                .filter(|m| !m.http_unreliable)
-                .map(|m| m.http_cost_ms),
+            http_cost_ms: obs_http_cost,
             browser_cost_ms: exec.browser_cost_ms,
-            browser_failed: exec.browser_failed.map(|f| f || exec.browser_unreliable),
+            browser_failed: obs_browser_failed,
             last_modified_at_ms: (!unreliable && http_ok && capture_sufficient)
                 .then_some(trusted_lm_ms)
                 .flatten(),
@@ -372,15 +509,50 @@ pub(super) fn reconcile_candidate_success(
         },
     );
 
+    if authoritative_non_retracted && prev_doc_id.is_some() {
+        let local_sample = LocalTransferSample {
+            observed_at_ms: obs_time_ms,
+            http_sufficient: obs_http_sufficient,
+            browser_gain: obs_browser_gain,
+            embedded_json: obs_embedded_json,
+            dt_secs,
+            substantive_changed,
+            cost_ms: step_cost_ms,
+            used_browser: exec.used_browser,
+            is_304: not_modified_304 && capture_sufficient,
+            http_cost_ms: obs_http_cost,
+            browser_cost_ms: exec.browser_cost_ms,
+            browser_failed: obs_browser_failed,
+            barrier: encountered_barrier,
+        };
+        if observe_post_transfer_drift(
+            &mut fam_aux,
+            burst_outcome.sample,
+            local_sample,
+            not_modified_304,
+            obs_time_ms,
+        ) && let Some(ref guard) = fam_aux.transfer_guard
+        {
+            *experience = rebuild_experience_purging_drifted_family(experience, &fam_name, guard);
+            adapt_decisions.push(serde_json::json!({
+                "family": fam_name,
+                "resourceKey": rec_key,
+                "action": "cross_transfer_post_window_drift_invalidated",
+            }));
+        }
+    }
+
     let fam_stats = experience.get_family(&fam_name);
     if let Some(rec_mut) = inventory.get_mut(&rec_key) {
         // C19: 状态、连续失败与权重迁移完毕并更新族经验后，再基于最新状态计算 next_due_at_ms
-        rec_mut.next_due_at_ms = compute_next_due_at_ms(
+        rec_mut.next_due_at_ms = compute_next_due_at_ms_with_aux(
             spec,
             rec_mut,
             fam_stats.as_ref(),
             obs_time_ms,
             substantive_changed,
+            Some(&res_aux),
+            Some(&fam_aux),
         );
         current_state = rec_mut.state;
     }
@@ -392,9 +564,15 @@ pub(super) fn reconcile_candidate_success(
         }
     } else if not_modified_304 && capture_sufficient {
         ObservationOutcome::NotModified304
-    } else if status_code == 410 || current_state == ResourceLifecycleState::ConfirmedGone {
+    } else if status_code == 410 // [协议] HTTP 410 Gone
+        || is_retraction
+        || current_state == ResourceLifecycleState::ConfirmedGone
+    {
         ObservationOutcome::ConfirmedGone {
-            reason: format!("HTTP {status_code}"),
+            reason: ev_class
+                .soft_retraction_reason
+                .clone()
+                .unwrap_or_else(|| format!("HTTP {status_code}")),
         }
     } else if status_code == 404 {
         ObservationOutcome::SuspectedGone {
@@ -424,8 +602,51 @@ pub(super) fn reconcile_candidate_success(
         obs_time_ms,
     )?;
 
+    let (subj_keys, ev_keys) = related_index.update_from_document(
+        &rec_key,
+        &cand.record.url,
+        doc,
+        ev_class.origin_root.as_deref(),
+    );
+    if !subj_keys.is_empty() {
+        res_aux.subject_keys = subj_keys;
+    }
+    if !ev_keys.is_empty() {
+        res_aux.event_keys = ev_keys;
+    }
+    res_aux.last_observed_at_ms = res_aux.last_observed_at_ms.max(obs_time_ms);
+    let change_mag = compute_change_magnitude(
+        diff_nature,
+        sub_blocks,
+        total_blocks,
+        page_transitions.len(),
+        cand.record.claim_count,
+    );
+    let burst_active = fam_aux.burst_active || res_aux.burst_active;
+    let res_subjects = res_aux.subject_keys.clone();
+    let res_events = res_aux.event_keys.clone();
+
+    if !matches!(ev_class.evidence_class, SyncEvidenceClass::Unobserved)
+        || diff_nature.is_content_substantive()
+        || diff_nature.is_structural_only()
+    {
+        aux_state.push_impact(SyncImpactEvent {
+            resource_key: rec_key.clone(),
+            url: cand.record.url.clone(),
+            origin_root: ev_class.origin_root.clone(),
+            mirror_only: ev_class.mirror_only,
+            evidence_class: ev_class.evidence_class.clone(),
+            diff_nature,
+            observed_at_ms: obs_time_ms,
+            subject_keys: res_subjects.clone(),
+        });
+    }
+    aux_state.families.insert(fam_name, fam_aux);
+    aux_state.resources.insert(rec_key.clone(), res_aux);
+    aux_state.trim_resources_lru();
+
     let change_entry = ResourceChangeEntry {
-        resource_key: rec_key,
+        resource_key: rec_key.clone(),
         url: cand.record.url.clone(),
         previous_state: prev_state,
         current_state,
@@ -481,7 +702,7 @@ pub(super) fn reconcile_candidate_success(
         );
     }
 
-    if cand.record.depth < spec.max_depth && http_ok && capture_sufficient {
+    if cand.record.depth < spec.max_depth && http_ok && capture_sufficient && !is_retraction {
         let next_depth = cand.record.depth + 1;
         let hub_propagates = cand.record.role.is_hub_like() && substantive_changed && !unreliable;
         let min_interval_ms = spec.freshness.min_interval_secs.max(1).saturating_mul(1000);
@@ -494,7 +715,7 @@ pub(super) fn reconcile_candidate_success(
                         && child.next_due_at_ms > obs_time_ms.saturating_add(min_interval_ms)
                     {
                         let remaining = child.next_due_at_ms.saturating_sub(obs_time_ms);
-                        let pulled = obs_time_ms.saturating_add(min_interval_ms.max(remaining / 4));
+                        let pulled = obs_time_ms.saturating_add(min_interval_ms.max(remaining / 4)); // [待迁移] Hub 传播默认 1/4 剩余等待下拉
                         if pulled < child.next_due_at_ms {
                             child.next_due_at_ms = pulled;
                             stats.co_changed_triggered += 1;
@@ -512,5 +733,23 @@ pub(super) fn reconcile_candidate_success(
             }
         }
     }
+
+    trigger_related_supplemental_checks(
+        related_index,
+        spec,
+        &rec_key,
+        &cand.record.url,
+        &res_subjects,
+        &res_events,
+        ev_class.origin_root.as_deref(),
+        ev_class.origin_independent,
+        &ev_class.evidence_class,
+        substantive_changed,
+        change_mag,
+        burst_active,
+        obs_time_ms,
+        inventory,
+        stats,
+    );
     Ok(())
 }

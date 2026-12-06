@@ -21,6 +21,8 @@ use pagesift_stat::Delta;
 use pagesift_stat::sketch::matched_alpha;
 use pagesift_stat::survival::Survival;
 
+#[cfg(test)]
+pub(crate) use rule::LatencyShiftDetector;
 pub(crate) use rule::next_sweep;
 pub(crate) use shared::NetStats;
 
@@ -38,6 +40,8 @@ pub(crate) enum Phase {
 
 /// [推导] 阶段数，等于 [`Phase`] 的变体数
 const PHASES: usize = 7;
+/// [策略] 至少积累 16 个样本后再允许由连续延迟跳变重置 Survival 估计
+const MIN_SAMPLES_BEFORE_SHIFT_RESET: u64 = 16;
 
 /// 独占一条缓存行的包装（192 vCPU 实测：共享原子量与别的数据同行会在多 CCD 间来回颠簸）。
 /// [协议] 128 字节：x86 相邻缓存行预取成对拉取（Intel 优化手册 §3.7.3），按两行对齐。
@@ -102,10 +106,11 @@ struct SlotStat {
     next_fit: u64,
     /// 放弃时刻生效以来的 CUSUM 累计和（变化检测）。
     cusum: f64,
+    latency_shift: rule::LatencyShiftDetector,
 }
 
 impl Slot {
-    fn new(alpha: f64) -> Self {
+    fn new(alpha: f64, delta: Delta) -> Self {
         Self {
             limit_ns: AtomicU64::new(u64::MAX),
             fit_price: AtomicU64::new(0),
@@ -113,6 +118,7 @@ impl Slot {
                 done: Survival::with_alpha(alpha),
                 next_fit: 0,
                 cusum: 0.0,
+                latency_shift: rule::LatencyShiftDetector::new(delta),
             }),
         }
     }
@@ -131,8 +137,9 @@ fn nanos(t: f64) -> u64 {
 impl HostWait {
     fn new(params: Arc<Params>) -> Self {
         let alpha = params.alpha;
+        let delta = params.delta;
         Self {
-            slots: std::array::from_fn(|_| Slot::new(alpha)),
+            slots: std::array::from_fn(|_| Slot::new(alpha, delta)),
             samples: AtomicU64::new(0),
             params,
         }
@@ -199,6 +206,18 @@ impl HostWait {
             st.done.censor(t);
         }
         let delta = self.params.delta;
+        if finished
+            && phase != Phase::PoolGap
+            && st.latency_shift.push(t)
+            && st.done.count() >= MIN_SAMPLES_BEFORE_SHIFT_RESET
+        {
+            st.done = Survival::with_alpha(self.params.alpha);
+            st.done.event(t);
+            st.next_fit = 0;
+            st.cusum = 0.0;
+            slot.limit_ns.store(u64::MAX, Ordering::Relaxed);
+            return;
+        }
         if slot.limit_ns.load(Ordering::Relaxed) != u64::MAX && phase != Phase::PoolGap {
             let (sum, alarm) = rule::cusum_step(st.cusum, adaptive, delta);
             st.cusum = sum;

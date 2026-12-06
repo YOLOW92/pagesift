@@ -127,31 +127,41 @@ pub(crate) fn addr_space_worker_cap() -> Option<usize> {
 /// 读 sysfs 探测拓扑，这些开销都比转换一份文件本身大。CPU 密集的活（正文提取、PDF 解析）
 /// 照样在 CPU 工人上做，工人数按核数、不绑核。
 pub(crate) fn light_runtime() -> Result<tokio::runtime::Runtime> {
-    pagesift::set_cpu_capacity(std::thread::available_parallelism().map_or(4, |n| n.get()));
+    pagesift::set_cpu_capacity(pagesift_net::resources::default_cpu_threads());
     Ok(tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?)
 }
 
+// [策略] 每个 async worker 预留 2 个阻塞 I/O 线程，保底 4 个防 Store/监控/浏览器探测互相饿死
+const BLOCKING_THREADS_MIN: usize = 4;
+
 pub(crate) fn runtime() -> Result<tokio::runtime::Runtime> {
     let topology = pagesift_policy::topology::CpuTopology::detect();
-    let worker_cpus = topology.runtime_worker_cpus();
+    let quota_cap = pagesift_net::resources::default_cpu_threads();
+    let worker_cpus: Vec<usize> = topology
+        .runtime_worker_cpus()
+        .into_iter()
+        .take(quota_cap)
+        .collect();
     let runtime_workers = worker_cpus.len().max(1);
     let mut workers = runtime_workers;
     if let Some(cap) = addr_space_worker_cap() {
         workers = workers.min(cap);
     }
     // 必须在绑核之前：之后各线程只看得到自己那一个 CPU。
-    pagesift::set_cpu_capacity(runtime_workers);
+    pagesift::set_cpu_capacity(workers);
     // CPU 工人按 NUMA 节点分组、绑到节点的 CPU 集（节点内由调度器安排）；只有一个节点时不绑
     pagesift::set_cpu_groups(topology.node_cpu_sets());
     // 地址空间不够时线程会 spawn 失败（EAGAIN）。逐次减半重试，而不是让运行时 panic
     // 或卡在没有输出的状态里——受限环境下至少还能以小并发把活干完。
     loop {
         let next_cpu = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let blocking_cap = (workers * 2).max(BLOCKING_THREADS_MIN);
         let mut builder = tokio::runtime::Builder::new_multi_thread();
         builder
             .worker_threads(workers)
+            .max_blocking_threads(blocking_cap)
             .thread_name("pagesift-worker");
         // 第 k 个 worker 绑到 runtime_worker_cpus()[k] 所在 NUMA 节点的全部逻辑 CPU，节点内由内核调度迁移。
         // 不逐逻辑 CPU 硬绑：0.70 在 192 vCPU / 4 NUMA 上实测逐核硬绑 −33.9%、物理核硬绑 −45.7%，

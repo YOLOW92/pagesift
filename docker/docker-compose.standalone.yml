@@ -1,0 +1,35 @@
+# 拓扑 2：单主机独立单实例（--mode standalone，零集群监听与协调开销）
+services:
+  pagesift:
+    image: ${PAGESIFT_IMAGE:-pagesift:latest}
+    command:
+      - serve
+      - --mode
+      - standalone
+      - --host
+      - 0.0.0.0
+      - --port
+      - "3002"
+      - --config
+      - /etc/pagesift/pagesift.toml
+    ports:
+      - "${PAGESIFT_PORT:-3002}:3002"
+    environment:
+      PAGESIFT_API_KEYS: ${PAGESIFT_API_KEYS:-change-me}
+      PAGESIFT_LOG: ${PAGESIFT_LOG:-info}
+      PAGESIFT_LOG_FORMAT: ${PAGESIFT_LOG_FORMAT:-json}
+      PAGESIFT_GPU: ${PAGESIFT_GPU:-off}
+      CUDA_VISIBLE_DEVICES: ${CUDA_VISIBLE_DEVICES:-}
+    volumes:
+      - pagesift_standalone_data:/data
+      - ./configs/standalone.toml:/etc/pagesift/pagesift.toml:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3002/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  pagesift_standalone_data:

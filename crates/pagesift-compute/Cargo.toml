@@ -1,0 +1,22 @@
+[package]
+description = "Evidence-native analytical computation engine for pagesift (align, calc, incremental DAG update, isolated scenario, recipe, delegated run)."
+name = "pagesift-compute"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+pagesift-flow = { version = "1.8.0", path = "../pagesift-flow" }
+pagesift-graph = { version = "1.8.0", path = "../pagesift-graph" }
+pagesift-net = { version = "1.8.0", path = "../pagesift-net" }
+pagesift-stat = { version = "1.8.0", path = "../pagesift-stat" }
+pagesift-store = { version = "1.8.0", path = "../pagesift-store" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.1"
+thiserror = "2.0.21"
+
+[dev-dependencies]
+tempfile = "3"

@@ -9,7 +9,8 @@ use pagesift_extract::context::{
     ContextIndex, UnitBuildInput, extract_units_from_document, reconcile_resource_units,
 };
 use pagesift_graph::context::{
-    AssetSpecStamp, ContextDelta, IndexVisibility, KnowledgeUnit, MaintenanceMode, UnitMatchMode,
+    AssetKind, AssetSpecStamp, ContextDelta, IndexVisibility, KnowledgeUnit, MaintenanceMode,
+    UnitMatchMode,
 };
 use pagesift_graph::{
     ClaimRecord, DocNode, ObservationOutcome, SourceKind, TemporalSemantics, host_of, sha256_hex,
@@ -107,7 +108,12 @@ pub async fn sync_source_context(
                     && c_inst == m.instance_id
                     && c_dseq == m.latest_delta_seq
                     && c_tick == m.indexed_tick_seq
-                    && c_spec == m.spec_stamp
+                    && c_spec
+                        .check_compatible(&m.spec_stamp, AssetKind::LexicalIndex)
+                        .is_ok()
+                    && c_spec
+                        .check_compatible(&m.spec_stamp, AssetKind::StructureIndex)
+                        .is_ok()
                 {
                     ((*arc_idx).clone(), true)
                 } else {

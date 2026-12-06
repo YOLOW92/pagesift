@@ -192,36 +192,50 @@ pub(super) fn collect_dom_warnings_and_traces(
     };
     let mut traces = pagesift_extract::evidence::extract_structured_traces(&structured, source_url);
     if raw_html.contains("__NEXT_DATA__") || raw_html.contains("__NUXT_DATA__") {
-        for node in dom.root().descendants() {
-            let Some(el) = node.as_element() else {
-                continue;
-            };
-            if el.name() != "script" {
-                continue;
-            }
-            let Some(id) = el.attr("id") else {
-                continue;
-            };
-            if id != "__NEXT_DATA__" && id != "__NUXT_DATA__" {
-                continue;
-            }
-            let raw = node.text();
-            let trimmed = raw.trim();
-            if !trimmed.is_empty()
-                && let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed)
-            {
-                let method = pagesift_graph::ExtractionMethod::HydrationJson {
-                    script_id: id.to_string(),
+        // [策略] DOM 显式遍历栈初始容量
+        const STACK_INIT_CAP: usize = 64;
+        let skip_body = !dom.has_body_meta();
+        let mut stack = Vec::with_capacity(STACK_INIT_CAP);
+        stack.push(dom.root());
+        while let Some(parent) = stack.pop() {
+            let base = stack.len();
+            for node in parent.children() {
+                let Some(el) = node.as_element() else {
+                    continue;
                 };
-                pagesift_graph::collect_json_traces(
-                    &val,
-                    "",
-                    &method,
-                    false,
-                    source_url,
-                    &mut traces,
-                );
+                match el.tag() {
+                    pagesift_content::yolowhtml_dom::Tag::Body if skip_body => continue,
+                    pagesift_content::yolowhtml_dom::Tag::Style
+                    | pagesift_content::yolowhtml_dom::Tag::Svg => continue,
+                    pagesift_content::yolowhtml_dom::Tag::Script => {
+                        let Some(id) = el.attr("id") else {
+                            continue;
+                        };
+                        if id != "__NEXT_DATA__" && id != "__NUXT_DATA__" {
+                            continue;
+                        }
+                        let raw = node.text();
+                        let trimmed = raw.trim();
+                        if !trimmed.is_empty()
+                            && let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed)
+                        {
+                            let method = pagesift_graph::ExtractionMethod::HydrationJson {
+                                script_id: id.to_string(),
+                            };
+                            pagesift_graph::collect_json_traces(
+                                &val,
+                                "",
+                                &method,
+                                false,
+                                source_url,
+                                &mut traces,
+                            );
+                        }
+                    }
+                    _ => stack.push(node),
+                }
             }
+            stack[base..].reverse();
         }
     }
     (warnings, traces)

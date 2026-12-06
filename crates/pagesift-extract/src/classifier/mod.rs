@@ -3,5 +3,5 @@
 mod features;
 mod page_type;
 
-pub use features::classify;
+pub use features::{PageFeatureSummary, classify, extract_features};
 pub use page_type::PageType;

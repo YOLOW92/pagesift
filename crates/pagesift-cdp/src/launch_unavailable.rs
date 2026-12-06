@@ -1,15 +1,18 @@
-//! Local browser process groups are Unix-only; remote CDP remains available.
+//! Local browser process groups are unsupported on this target; remote CDP remains available.
 
 use std::path::PathBuf;
-use std::time::Duration;
 
 pub(crate) use crate::endpoint::resolve_endpoint;
 use crate::error::{Error, Result};
-
-pub(crate) const PORT: &str = "{port}";
+#[allow(unused_imports)]
+pub(crate) use crate::launch_common::{LaunchSpec, PORT};
 
 pub(crate) fn find_command(_: &[&str]) -> Option<PathBuf> {
     None
+}
+
+pub(crate) fn executable_exists(_: &std::path::Path) -> bool {
+    false
 }
 
 pub fn detect_browser() -> Option<PathBuf> {
@@ -32,16 +35,6 @@ pub fn running_as_root() -> bool {
 
 pub(crate) fn check_args(_: &[String]) -> Result<()> {
     Err(unsupported())
-}
-
-// Pool configuration is portable, but these local-launch fields are never consumed here.
-#[allow(dead_code)]
-#[derive(Debug, Clone)]
-pub(crate) struct LaunchSpec {
-    pub executable: PathBuf,
-    pub args_override: Option<Vec<String>>,
-    pub extra_args: Vec<String>,
-    pub timeout: Duration,
 }
 
 // An uninhabited handle prevents accidental construction of a fake running process.

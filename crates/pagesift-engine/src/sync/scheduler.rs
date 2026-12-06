@@ -19,6 +19,18 @@ use pagesift_store::{
     DataSourceSpec, MAX_REQUESTS_PER_TICK_CAP, ResourceLifecycleState, ResourceRecord,
 };
 
+use super::aux_state::{FamilyAuxState, ResourceAuxState, SyncAuxState};
+use super::burst_detector::post_shift_next_check_secs;
+
+// [δ] 等价于 Delta::DEFAULT.get()，强制保证极低变更概率资源仍有非零保底抽检率（low p != never check）
+pub const MIN_FLOOR_CHECK_PROB: f64 = 0.05;
+// [策略] 当单周期最大请求预算 >= 4 时，允许预留 1 个保底防饿死槽位
+const ANTI_STARVATION_FLOOR_MIN_REQS: usize = 4;
+// [策略] 超过 max_interval_secs 的 85% 视为进入保底防饿死区
+const ANTI_STARVATION_OVERDUE_RATIO: f64 = 0.85;
+// [策略] 突发期无历史滑窗样本时的保守加速倍率（相对最小间隔）
+const BURST_DEFAULT_MIN_MULT: f64 = 2.0;
+
 fn sanitize_weight(w: f64) -> f64 {
     if w.is_finite() {
         w.clamp(0.2, 5.0)
@@ -40,6 +52,7 @@ fn secs_to_millis_saturated(secs: f64) -> u64 {
 }
 
 /// 计算单资源在无全局预算冲突下的本地建议等待秒数。
+#[allow(dead_code)]
 pub(crate) fn compute_local_interval_secs(
     spec: &DataSourceSpec,
     rec: &ResourceRecord,
@@ -47,12 +60,55 @@ pub(crate) fn compute_local_interval_secs(
     now_ms: u64,
     substantive_changed: bool,
 ) -> f64 {
+    compute_local_interval_secs_with_aux(
+        spec,
+        rec,
+        fam_stats,
+        now_ms,
+        substantive_changed,
+        None,
+        None,
+    )
+}
+
+/// 结合突发/变点体制与后置滑窗样本计算单资源本地建议等待秒数。
+pub(crate) fn compute_local_interval_secs_with_aux(
+    spec: &DataSourceSpec,
+    rec: &ResourceRecord,
+    fam_stats: Option<&FamilyStats>,
+    now_ms: u64,
+    substantive_changed: bool,
+    res_aux: Option<&ResourceAuxState>,
+    fam_aux: Option<&FamilyAuxState>,
+) -> f64 {
     let min_secs = spec.freshness.min_interval_secs.max(1) as f64;
     let max_secs = spec
         .freshness
         .max_interval_secs
         .max(spec.freshness.min_interval_secs.max(1)) as f64;
     let default_secs = (spec.freshness.default_interval_secs as f64).clamp(min_secs, max_secs);
+    let min_floor_rate = -(1.0 - MIN_FLOOR_CHECK_PROB).ln() / max_secs.max(1.0);
+
+    let res_burst = res_aux.is_some_and(|a| a.burst_active);
+    let fam_burst = fam_aux.is_some_and(|a| a.burst_active);
+    if res_burst || fam_burst {
+        let post_shift_est = if res_burst {
+            res_aux.and_then(|a| {
+                post_shift_next_check_secs(&a.post_shift_samples, Delta::DEFAULT.get())
+            })
+        } else {
+            fam_aux.and_then(|a| {
+                post_shift_next_check_secs(&a.post_shift_samples, Delta::DEFAULT.get())
+            })
+        };
+        let burst_base = post_shift_est
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or_else(|| (min_secs * BURST_DEFAULT_MIN_MULT).min(default_secs));
+        let weight = sanitize_weight(rec.importance_weight);
+        let hub_factor = if rec.role.is_hub_like() { 0.75 } else { 1.0 }; // [策略] Hub 资源突发加速系数
+        return (burst_base * hub_factor / weight.sqrt())
+            .clamp(min_secs, default_secs.min(max_secs));
+    }
 
     // Priority 1: 单资源自身经非混叠验证的周期性规律（即便本轮恰好发生周期边沿变化，仍继续按相位锁定下一周期）
     if let Some(delay_secs) = rec.learn.next_periodic_delay_secs(
@@ -64,8 +120,17 @@ pub(crate) fn compute_local_interval_secs(
         return delay_secs;
     }
 
+    let fam_shift_invalidates_prior =
+        fam_aux
+            .and_then(|a| a.last_shift_at_ms)
+            .is_some_and(|shift_ts| {
+                rec.last_substantive_change_at_ms
+                    .is_none_or(|chg_ts| shift_ts > chg_ts)
+            });
+
     // Priority 2: 族级共享周期长度先验 + 资源自身最后实质变更时间锚点 + 真实当前时刻 `now_ms`
-    if rec.learn.change_count < 2
+    if !fam_shift_invalidates_prior
+        && rec.learn.change_count < 2
         && let Some(st) = fam_stats.filter(|s| s.total_observations >= 3)
         && let Some(est) = st.shared_period_estimate()
         && let Some(res_last_chg) = rec.last_substantive_change_at_ms
@@ -79,7 +144,7 @@ pub(crate) fn compute_local_interval_secs(
         return fam_delay;
     }
 
-    // Priority 3: Gamma-Poisson 层次收缩，融合族先验率与单资源实际变/未变暴露
+    // Priority 3: Gamma-Poisson 层次收缩，融合族先验率与单资源实际变/未变暴露（并施加非零保底抽检率）
     let raw_base = match fam_stats.filter(|s| s.total_observations >= 2) {
         Some(st) => {
             if rec.learn.exposure_secs >= min_secs || rec.learn.change_count > 0 {
@@ -90,7 +155,8 @@ pub(crate) fn compute_local_interval_secs(
                     prior_w,
                     rec.learn.change_count,
                     rec.learn.exposure_secs,
-                );
+                )
+                .max(min_floor_rate);
                 let eff_exp = (prior_w + rec.learn.exposure_secs).max(1.0);
                 let eff_k = blended_rate * eff_exp;
                 let mut intervals = Vec::new();
@@ -118,8 +184,9 @@ pub(crate) fn compute_local_interval_secs(
             }
         }
     };
+    let floor_max_secs = (-(1.0 - MIN_FLOOR_CHECK_PROB).ln() / min_floor_rate).min(max_secs);
     let base_secs = if raw_base.is_finite() {
-        raw_base
+        raw_base.min(floor_max_secs)
     } else {
         default_secs
     };
@@ -137,6 +204,27 @@ pub fn compute_next_due_at_ms(
     now_ms: u64,
     substantive_changed: bool,
 ) -> u64 {
+    compute_next_due_at_ms_with_aux(
+        spec,
+        rec,
+        fam_stats,
+        now_ms,
+        substantive_changed,
+        None,
+        None,
+    )
+}
+
+/// 结合突发与体制状态计算资源下一次检查时间戳（毫秒）；保持 `TransientFailure`/`SuspectedGone` 与 7 天 Tombstone 严格隔离。
+pub(crate) fn compute_next_due_at_ms_with_aux(
+    spec: &DataSourceSpec,
+    rec: &ResourceRecord,
+    fam_stats: Option<&FamilyStats>,
+    now_ms: u64,
+    substantive_changed: bool,
+    res_aux: Option<&ResourceAuxState>,
+    fam_aux: Option<&FamilyAuxState>,
+) -> u64 {
     let min_secs = spec.freshness.min_interval_secs.max(1) as f64;
     let max_secs = spec
         .freshness
@@ -153,7 +241,7 @@ pub fn compute_next_due_at_ms(
         return now_ms.saturating_add(secs_to_millis_saturated(tombstone_secs));
     }
 
-    // 临时故障或疑似失联：按指数退避尽快复核
+    // 临时故障或疑似失联：按指数退避尽快复核，绝不混入 7 天 Tombstone
     if matches!(
         rec.state,
         ResourceLifecycleState::TransientFailure | ResourceLifecycleState::SuspectedGone
@@ -166,8 +254,15 @@ pub fn compute_next_due_at_ms(
         return now_ms.saturating_add(secs_to_millis_saturated(backoff_secs));
     }
 
-    let scaled_secs =
-        compute_local_interval_secs(spec, rec, fam_stats, now_ms, substantive_changed);
+    let scaled_secs = compute_local_interval_secs_with_aux(
+        spec,
+        rec,
+        fam_stats,
+        now_ms,
+        substantive_changed,
+        res_aux,
+        fam_aux,
+    );
     now_ms.saturating_add(secs_to_millis_saturated(scaled_secs))
 }
 
@@ -175,6 +270,7 @@ fn compute_waterfill_targets(
     spec: &DataSourceSpec,
     active_records: &[&ResourceRecord],
     experience: &FamilyExperienceTable,
+    aux: Option<&SyncAuxState>,
 ) -> (Vec<WaterfillItem>, Vec<f64>) {
     if active_records.is_empty() {
         return (Vec::new(), Vec::new());
@@ -189,24 +285,32 @@ fn compute_waterfill_targets(
         .max_interval_secs
         .max(spec.freshness.min_interval_secs.max(1)) as f64;
     let default_secs = (spec.freshness.default_interval_secs as f64).clamp(min_secs, max_secs);
+    let min_floor_rate = -(1.0 - MIN_FLOOR_CHECK_PROB).ln() / max_secs.max(1.0);
 
     let wf_items: Vec<WaterfillItem> = active_records
         .iter()
         .map(|rec| {
             let fam_name = family(&rec.url);
             let fam_stats = experience.get_family(&fam_name);
+            let fam_aux = aux.and_then(|a| a.families.get(&fam_name));
+            let res_aux = aux.and_then(|a| a.resources.get(&rec.resource_key));
             let fam_rate = fam_stats.as_ref().map_or(
                 1.0 / default_secs,
                 FamilyStats::substantive_change_rate_per_sec,
             );
-            let rate = hierarchical_change_rate(
+            let mut rate = hierarchical_change_rate(
                 fam_rate,
                 7200.0,
                 rec.learn.change_count,
                 rec.learn.exposure_secs,
             )
-            .max(1.0 / max_secs.max(3600.0));
-            let cost_ms = fam_stats.as_ref().map_or(55.0, |s| {
+            .max(1.0 / max_secs.max(3600.0))
+            .max(min_floor_rate);
+            if res_aux.is_some_and(|a| a.burst_active) || fam_aux.is_some_and(|a| a.burst_active) {
+                rate = rate.max(1.0 / default_secs.min(max_secs).max(1.0));
+            }
+            let base_cost_ms = fam_stats.as_ref().map_or(55.0, |s| {
+                // [待迁移] 既有默认 HTTP 成本估算 55ms
                 let is_spa_browser = spec.allow_browser
                     && s.http_sufficient.trials() >= 2.5
                     && s.http_sufficient.mean() < 0.25
@@ -219,6 +323,14 @@ fn compute_waterfill_targets(
                     s.ewma_http_cost_ms.max(s.ewma_cost_ms).max(15.0)
                 }
             });
+            let cost_ms = if let Some(fa) = fam_aux
+                && let Some(shift_lat) = fa.post_shift_latency_ms
+                && fa.latency_shifted_at_ms > fam_stats.as_ref().map(|s| s.last_observed_at_ms)
+            {
+                shift_lat.max(15.0) // [待迁移] 对齐最低有效请求延迟下界 15ms
+            } else {
+                base_cost_ms
+            };
             let weight = sanitize_weight(rec.importance_weight)
                 * if rec.role.is_hub_like() { 1.5 } else { 1.0 };
             WaterfillItem {
@@ -276,6 +388,17 @@ pub fn apply_waterfill_schedules_to_inventory(
     now_ms: u64,
     visited_keys: &BTreeSet<String>,
 ) {
+    apply_waterfill_schedules_with_aux(spec, inventory, experience, None, now_ms, visited_keys);
+}
+
+pub(crate) fn apply_waterfill_schedules_with_aux(
+    spec: &DataSourceSpec,
+    inventory: &mut BTreeMap<String, ResourceRecord>,
+    experience: &FamilyExperienceTable,
+    aux: Option<&SyncAuxState>,
+    now_ms: u64,
+    visited_keys: &BTreeSet<String>,
+) {
     if visited_keys.is_empty() {
         return;
     }
@@ -299,14 +422,26 @@ pub fn apply_waterfill_schedules_to_inventory(
         .max_requests_per_tick
         .clamp(1, MAX_REQUESTS_PER_TICK_CAP) as f64;
 
-    let (wf_items, wf_intervals) = compute_waterfill_targets(spec, &active_records, experience);
+    let (wf_items, wf_intervals) =
+        compute_waterfill_targets(spec, &active_records, experience, aux);
 
     // 计算无注水压缩前的期望请求与成本消耗，判断全局预算是否真正构成紧约束
     let mut unconstrained_reqs = 0.0;
     let mut unconstrained_burn = 0.0;
     for (rec, wf_item) in active_records.iter().zip(&wf_items) {
-        let fam_stats = experience.get_family(&family(&rec.url));
-        let local_secs = compute_local_interval_secs(spec, rec, fam_stats.as_ref(), now_ms, false);
+        let fam_name = family(&rec.url);
+        let fam_stats = experience.get_family(&fam_name);
+        let res_aux = aux.and_then(|a| a.resources.get(&rec.resource_key));
+        let fam_aux = aux.and_then(|a| a.families.get(&fam_name));
+        let local_secs = compute_local_interval_secs_with_aux(
+            spec,
+            rec,
+            fam_stats.as_ref(),
+            now_ms,
+            false,
+            res_aux,
+            fam_aux,
+        );
         unconstrained_reqs += cadence / local_secs.max(1.0);
         unconstrained_burn += wf_item.cost_ms / local_secs.max(1.0);
     }
@@ -438,6 +573,29 @@ pub fn select_tick_candidates_with_context(
     browser_budget_fraction: f64,
     browser_tab_utilization: f64,
 ) -> (Vec<ScheduledCandidate>, usize, usize) {
+    select_tick_candidates_with_aux(
+        spec,
+        inventory,
+        experience,
+        None,
+        now_ms,
+        force_all_active,
+        browser_budget_fraction,
+        browser_tab_utilization,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn select_tick_candidates_with_aux(
+    spec: &DataSourceSpec,
+    inventory: &[ResourceRecord],
+    experience: &FamilyExperienceTable,
+    aux: Option<&SyncAuxState>,
+    now_ms: u64,
+    force_all_active: bool,
+    browser_budget_fraction: f64,
+    browser_tab_utilization: f64,
+) -> (Vec<ScheduledCandidate>, usize, usize) {
     let max_reqs = spec
         .budget
         .max_requests_per_tick
@@ -461,7 +619,7 @@ pub fn select_tick_candidates_with_context(
             )
         })
         .collect();
-    let (_, wf_intervals) = compute_waterfill_targets(spec, &active_records, experience);
+    let (_, wf_intervals) = compute_waterfill_targets(spec, &active_records, experience, aux);
     let wf_by_key: BTreeMap<&str, f64> = active_records
         .iter()
         .zip(wf_intervals)
@@ -481,6 +639,12 @@ pub fn select_tick_candidates_with_context(
     for rec in due_records {
         let fam_name = family(&rec.url);
         let fam_stats = experience.get_family(&fam_name);
+        let res_burst = aux
+            .and_then(|a| a.resources.get(&rec.resource_key))
+            .is_some_and(|r| r.burst_active);
+        let fam_burst = aux
+            .and_then(|a| a.families.get(&fam_name))
+            .is_some_and(|f| f.burst_active);
         let elapsed_ms = rec
             .valid_observation_anchor_ms()
             .or(rec.last_attempted_at_ms)
@@ -492,7 +656,10 @@ pub fn select_tick_candidates_with_context(
             .get(rec.resource_key.as_str())
             .map(|&s| s * 1000.0)
             .unwrap_or(default_interval_ms);
-        let staleness_ratio = (elapsed_ms / target_ms.max(1000.0)).max(0.1);
+        let mut staleness_ratio = (elapsed_ms / target_ms.max(1000.0)).max(0.1); // [待迁移] 既有陈旧度下界 0.1
+        if res_burst || fam_burst {
+            staleness_ratio *= 2.0;
+        }
         let input = build_strategy_input(
             spec,
             rec,
@@ -503,35 +670,71 @@ pub fn select_tick_candidates_with_context(
             browser_tab_utilization,
         );
         let decision = select_acquisition_strategy(&input, fam_stats.as_ref());
-        scored.push(ScheduledCandidate {
-            record: rec.clone(),
-            decision,
-        });
+        scored.push((
+            ScheduledCandidate {
+                record: rec.clone(),
+                decision,
+            },
+            elapsed_ms,
+            staleness_ratio,
+            res_burst || fam_burst,
+        ));
     }
 
     scored.sort_by(|a, b| {
-        b.decision
+        b.0.decision
             .priority_score
-            .total_cmp(&a.decision.priority_score)
-            .then_with(|| a.record.depth.cmp(&b.record.depth))
-            .then_with(|| a.record.url.cmp(&b.record.url))
+            .total_cmp(&a.0.decision.priority_score)
+            .then_with(|| a.0.record.depth.cmp(&b.0.record.depth))
+            .then_with(|| a.0.record.url.cmp(&b.0.record.url))
     });
 
-    let mut selected = Vec::new();
+    let mut selected: Vec<(ScheduledCandidate, f64, f64, bool)> = Vec::new();
+    let mut deferred_pool: Vec<(ScheduledCandidate, f64, f64, bool)> = Vec::new();
     let mut deferred = 0usize;
-    for cand in scored {
-        if cand.decision.strategy == AcquisitionStrategy::DeferOrSkip {
+    for item in scored {
+        if item.0.decision.strategy == AcquisitionStrategy::DeferOrSkip {
             deferred += 1;
             continue;
         }
         if selected.len() < max_reqs {
-            selected.push(cand);
+            selected.push(item);
         } else {
             deferred += 1;
+            deferred_pool.push(item);
         }
     }
 
-    (selected, deferred, total_due)
+    // 保底防饿死检查槽：当 max_reqs >= 4 且存在超过 max_secs * 0.85 的静默到期资源被延后时，置换非关键尾部槽位
+    let overdue_floor_ms = max_secs * 1000.0 * ANTI_STARVATION_OVERDUE_RATIO;
+    if selected.len() == max_reqs
+        && deferred > 0
+        && max_reqs >= ANTI_STARVATION_FLOOR_MIN_REQS
+        && let Some((floor_idx, _)) = deferred_pool
+            .iter()
+            .enumerate()
+            .filter(|(_, (c, elapsed_ms, _, _))| {
+                !matches!(
+                    c.record.state,
+                    ResourceLifecycleState::ConfirmedGone | ResourceLifecycleState::Migrated
+                ) && *elapsed_ms >= overdue_floor_ms
+            })
+            .max_by(|(_, a), (_, b)| a.1.total_cmp(&b.1))
+    {
+        let swap_pos = selected.iter().rposition(|(c, _, stale, is_burst)| {
+            !(*is_burst || (c.record.role.is_hub_like() && *stale >= 2.0))
+        });
+        if let Some(pos) = swap_pos {
+            let floor_cand = deferred_pool.swap_remove(floor_idx);
+            selected[pos] = floor_cand;
+        }
+    }
+
+    (
+        selected.into_iter().map(|(c, _, _, _)| c).collect(),
+        deferred,
+        total_due,
+    )
 }
 
 #[cfg(test)]

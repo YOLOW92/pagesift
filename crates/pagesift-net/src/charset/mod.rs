@@ -433,9 +433,12 @@ fn detect_inner(
         } else {
             guessed.name()
         };
-        let high_bytes = bytes.iter().filter(|&&b| b >= 0x80).take(8).count();
+        // [策略] 至少观察到 8 个高位字节才确认单字节编码
+        const MIN_SINGLE_BYTE_HIGH_BYTES: usize = 8;
+        let high_bytes = crate::simd::count_high_bytes_capped(bytes, MIN_SINGLE_BYTE_HIGH_BYTES);
         let unconfirmed_single_byte = guessed.is_single_byte()
-            && (high_bytes < 8 || (guessed == WINDOWS_1254 && score_turkish(bytes).is_none()));
+            && (high_bytes < MIN_SINGLE_BYTE_HIGH_BYTES
+                || (guessed == WINDOWS_1254 && score_turkish(bytes).is_none()));
         return (
             guessed,
             name,

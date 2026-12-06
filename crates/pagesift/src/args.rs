@@ -203,6 +203,9 @@ pub(crate) enum Command {
         /// Disable the result cache
         #[arg(long)]
         no_cache: bool,
+        /// Execution mode: standalone (single-node, zero cluster overhead) or server (adaptive cluster)
+        #[arg(long, value_parser = ["standalone", "server"])]
+        mode: Option<String>,
         /// Deployment role (default: cluster.role in the config, else standalone)
         #[arg(long, value_parser = ["standalone", "all", "gateway", "worker", "standby"])]
         role: Option<String>,

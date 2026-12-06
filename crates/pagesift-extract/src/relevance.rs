@@ -95,36 +95,117 @@ impl Query {
 }
 
 /// 很粗的英文词干化：去掉常见词尾，只切片不分配。非 ASCII 的词原样返回。
+#[inline]
 fn stem(t: &str) -> &str {
-    const SUFFIXES: &[&str] = &[
-        "ations", "ation", "ments", "ment", "ings", "ing", "ions", "ion", "ers", "er", "es", "ed",
-        "ly", "s",
-    ];
-    if !t.is_ascii() {
-        return t;
-    }
-    for s in SUFFIXES {
-        if let Some(rest) = t.strip_suffix(s)
-            && rest.len() >= 3
-        {
-            return rest;
-        }
-    }
-    t
+    fast_match::stem(t)
 }
 
 /// 词干相同，或者都是不短于 4 个字母的 ASCII 词、共同前缀至少 4 个字母且最多差一个字母
 /// （`polici`/`policy`、`pric`/`price`）。短词只认完全相同，避免 `car` 匹配 `cart`。
+#[inline]
 fn term_matches(a: &str, b: &str) -> bool {
-    if a == b {
-        return true;
+    fast_match::term_matches(a, b)
+}
+
+#[allow(unsafe_code)]
+mod fast_match {
+    // [策略] 词干剥离前至少保留 3 字符，含最短后缀 1 字符故词长下界为 4
+    const MIN_STEM_INPUT_LEN: usize = 4;
+    // [策略] 词干剥离后最短保留 3 个字节防止短词退化
+    const MIN_STEM_REST_LEN: usize = 3;
+    // [策略] 模糊前缀匹配要求词长 >= 4 且首 4 字节一致
+    const MIN_FUZZY_PREFIX_LEN: usize = 4;
+    // [推导] SWAR 64 位寄存器宽度 8 字节
+    const SWAR_LANES: usize = 8;
+    // [协议] SWAR 每字节最高位掩码 0x80（检测非 ASCII 字节）
+    const SWAR_HIGH_BIT: u64 = 0x8080_8080_8080_8080;
+    // [协议] ASCII 最高位阈值 0x80
+    const ASCII_HIGH_BYTE: u8 = 0x80;
+
+    const SUFFIXES: &[&str] = &[
+        "ations", "ation", "ments", "ment", "ings", "ing", "ions", "ion", "ers", "er", "es", "ed",
+        "ly", "s",
+    ];
+
+    #[inline]
+    fn is_ascii_fast(b: &[u8]) -> bool {
+        let mut i = 0usize;
+        while i + SWAR_LANES <= b.len() {
+            // SAFETY: `i + SWAR_LANES <= b.len()` ensures 8 readable bytes at `b.as_ptr().add(i)`;
+            // `read_unaligned` allows arbitrary alignment.
+            let word = unsafe { (b.as_ptr().add(i) as *const u64).read_unaligned() };
+            if (word & SWAR_HIGH_BIT) != 0 {
+                return false;
+            }
+            i += SWAR_LANES;
+        }
+        while i < b.len() {
+            if b[i] >= ASCII_HIGH_BYTE {
+                return false;
+            }
+            i += 1;
+        }
+        true
     }
-    let m = a.len().min(b.len());
-    if m < 4 || !a.is_ascii() || !b.is_ascii() {
-        return false;
+
+    #[inline]
+    pub(super) fn stem(t: &str) -> &str {
+        let b = t.as_bytes();
+        if b.len() < MIN_STEM_INPUT_LEN {
+            return t;
+        }
+        // Quick last-byte filter covering all 14 suffixes (`s/n/t/g/r/d/y`)
+        if !matches!(
+            b[b.len() - 1],
+            b's' | b'n' | b't' | b'g' | b'r' | b'd' | b'y'
+        ) || !is_ascii_fast(b)
+        {
+            return t;
+        }
+        for s in SUFFIXES {
+            let sb = s.as_bytes();
+            if b.len() >= sb.len() + MIN_STEM_REST_LEN && b.ends_with(sb) {
+                let end = b.len() - sb.len();
+                // SAFETY: `is_ascii_fast(b)` verified all bytes < 0x80 so `end <= b.len()` is a
+                // valid UTF-8 char boundary.
+                return unsafe { t.get_unchecked(..end) };
+            }
+        }
+        t
     }
-    let common = a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count();
-    common >= 4 && common + 1 >= m
+
+    #[inline]
+    pub(super) fn term_matches(a: &str, b: &str) -> bool {
+        if a == b {
+            return true;
+        }
+        let ab = a.as_bytes();
+        let bb = b.as_bytes();
+        let m = ab.len().min(bb.len());
+        if m < MIN_FUZZY_PREFIX_LEN {
+            return false;
+        }
+        // SAFETY: `m >= MIN_FUZZY_PREFIX_LEN (4)` guarantees `ab.len() >= 4` and `bb.len() >= 4`;
+        // `read_unaligned` handles arbitrary byte alignment.
+        let pa = unsafe { (ab.as_ptr() as *const u32).read_unaligned() };
+        // SAFETY: `bb.len() >= 4` verified above.
+        let pb = unsafe { (bb.as_ptr() as *const u32).read_unaligned() };
+        if pa != pb {
+            return false;
+        }
+        if !is_ascii_fast(ab) || !is_ascii_fast(bb) {
+            return false;
+        }
+        // When m == 4, `common >= 4 && common + 1 >= 4` requires all 4 bytes to match (`prefix_len = 4`).
+        // When m >= 5, it requires `common >= m - 1` (`prefix_len = m - 1`).
+        let prefix_len = if m == MIN_FUZZY_PREFIX_LEN {
+            MIN_FUZZY_PREFIX_LEN
+        } else {
+            m - 1
+        };
+        // SAFETY: `prefix_len <= m <= ab.len().min(bb.len())`.
+        unsafe { ab.get_unchecked(..prefix_len) == bb.get_unchecked(..prefix_len) }
+    }
 }
 
 /// 打分单位的大小（token）：小节内部再切到这么大。评测里比按段落选（段落可能长达上万字）召回高一倍。

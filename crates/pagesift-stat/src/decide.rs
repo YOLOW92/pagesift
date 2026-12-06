@@ -82,6 +82,40 @@ pub fn shadow_price(utilization: f64, service_time: f64) -> f64 {
     service_time / (1.0 - utilization.max(0.0))
 }
 
+/// Erlang-C（M/M/c）多服务台平均逗留时间影子价格：`W · (1 + C(c, cρ) / (c · (1 − ρ)))`。
+///
+/// 使用 Jagerman Erlang-B 递推避免阶乘溢出；`servers <= 1` 时退化为单服务台 [`shadow_price`]。
+pub fn shadow_price_mmc(utilization: f64, service_time: f64, servers: usize) -> f64 {
+    if !service_time.is_finite() || service_time < 0.0 {
+        return 0.0;
+    }
+    if utilization >= 1.0 {
+        return f64::INFINITY;
+    }
+    if service_time == 0.0 {
+        return 0.0;
+    }
+    if utilization.is_nan() || utilization <= 0.0 {
+        return service_time;
+    }
+    if servers <= 1 {
+        return shadow_price(utilization, service_time);
+    }
+    // [策略] c > 4096 且 ρ < 1 时以 4096 台的 Erlang-C 作为保守上界，防止超大 servers 触发长循环
+    const MAX_ERLANG_SERVERS: usize = 4096;
+    let rho = utilization;
+    let c_eff = servers.min(MAX_ERLANG_SERVERS);
+    let a = (c_eff as f64) * rho;
+    let mut b = 1.0_f64;
+    for k in 1..=c_eff {
+        let ab = a * b;
+        b = ab / (k as f64 + ab);
+    }
+    let denom = (1.0 - rho * (1.0 - b)).max(f64::MIN_POSITIVE);
+    let erlang_c = (b / denom).clamp(0.0, 1.0);
+    service_time * (1.0 + erlang_c / (servers as f64 * (1.0 - rho)))
+}
+
 /// 一次决策的依据，写进 `PlanTrace`。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Why {

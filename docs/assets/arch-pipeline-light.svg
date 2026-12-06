@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 540" width="860" height="540" role="img" aria-label="PageSift 1.8.0 Layered Architecture &amp; YOLOW Pipeline" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title>PageSift 1.8.0 Layered Architecture &amp; YOLOW Pipeline</title>
+<text x="0" y="22" fill="#0b0b0b" font-size="17" font-weight="600" text-anchor="start">PageSift 1.8.0 Layered Architecture &amp; YOLOW Pipeline</text>
+<text x="0" y="44" fill="#52514e" font-size="13" font-weight="400" text-anchor="start">42 Rust crates: interfaces, YOLOW 6-component parsers, semantic/runtime core libs, and layered safety.</text>
+<rect x="0" y="64" width="860" height="66" rx="6" fill="#2a78d6" stroke="#2a78d6" stroke-width="1.5" fill-opacity="0.05"/>
+<text x="14" y="83" fill="#2a78d6" font-size="11" font-weight="600" text-anchor="start">1. ENTRY INTERFACES</text>
+<text x="846" y="83" fill="#52514e" font-size="11" font-weight="400" text-anchor="end">Unified Scraper / Engine / Service Surfaces</text>
+<rect x="14" y="92" width="132" height="30" rx="4" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="80" y="106" fill="#0b0b0b" font-size="12" font-weight="600" text-anchor="middle">CLI</text>
+<text x="80" y="118" fill="#52514e" font-size="10" font-weight="400" text-anchor="middle">pagesift</text>
+<rect x="154" y="92" width="132" height="30" rx="4" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="220" y="106" fill="#0b0b0b" font-size="12" font-weight="600" text-anchor="middle">HTTP</text>
+<text x="220" y="118" fill="#52514e" font-size="10" font-weight="400" text-anchor="middle">/v1 /v2 /r/</text>
+<rect x="294" y="92" width="132" height="30" rx="4" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="360" y="106" fill="#0b0b0b" font-size="12" font-weight="600" text-anchor="middle">MCP</text>
+<text x="360" y="118" fill="#52514e" font-size="10" font-weight="400" text-anchor="middle">pagesift_mcp</text>
+<rect x="434" y="92" width="132" height="30" rx="4" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="500" y="106" fill="#0b0b0b" font-size="12" font-weight="600" text-anchor="middle">Python</text>
+<text x="500" y="118" fill="#52514e" font-size="10" font-weight="400" text-anchor="middle">pagesift-py</text>
+<rect x="574" y="92" width="132" height="30" rx="4" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="640" y="106" fill="#0b0b0b" font-size="12" font-weight="600" text-anchor="middle">Node.js</text>
+<text x="640" y="118" fill="#52514e" font-size="10" font-weight="400" text-anchor="middle">@pagesift/node</text>
+<rect x="714" y="92" width="132" height="30" rx="4" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="780" y="106" fill="#0b0b0b" font-size="12" font-weight="600" text-anchor="middle">C FFI</text>
+<text x="780" y="118" fill="#52514e" font-size="10" font-weight="400" text-anchor="middle">pagesift.h</text>
+<line x1="130" y1="130" x2="130" y2="149" stroke="#52514e" stroke-width="1.5"/>
+<polygon points="126,148 134,148 130,154" fill="#52514e"/>
+<text x="142" y="146" fill="#52514e" font-size="11" font-weight="400" text-anchor="start">Policy, SSRF &amp; Strategy Plan (pagesift-policy, pagesift-hooks, pagesift-net, pagesift-plan)</text>
+<rect x="0" y="154" width="860" height="142" rx="6" fill="#1baf7a" stroke="#1baf7a" stroke-width="1.5" fill-opacity="0.05"/>
+<text x="14" y="173" fill="#1baf7a" font-size="11" font-weight="600" text-anchor="start">2. ACQUISITION &amp; ALIGNED YOLOW 6-COMPONENT PARSING</text>
+<text x="846" y="173" fill="#52514e" font-size="11" font-weight="400" text-anchor="end">HTTP + Browser CDP (pagesift-cdp) -&gt; Native YOLOW Facades</text>
+<rect x="14" y="184" width="270" height="44" rx="5" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="24" y="202" fill="#0b0b0b" font-size="11" font-weight="600" text-anchor="start">pagesift-base64 -&gt; yolow64 0.5.2</text>
+<text x="24" y="218" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">SIMD Base64 &amp; data URLs (non-parallel guard)</text>
+<rect x="295" y="184" width="270" height="44" rx="5" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="305" y="202" fill="#0b0b0b" font-size="11" font-weight="600" text-anchor="start">pagesift-compress -&gt; yolowzstd 0.3.1</text>
+<text x="305" y="218" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">Pure-Rust Zstd, TLS workset trim &gt; 4 MiB</text>
+<rect x="576" y="184" width="270" height="44" rx="5" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="586" y="202" fill="#0b0b0b" font-size="11" font-weight="600" text-anchor="start">pagesift-office -&gt; yolowdoc 0.2.1</text>
+<text x="586" y="218" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">Office/EPUB/Email, single-thread Zstd hook</text>
+<rect x="14" y="236" width="270" height="44" rx="5" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="24" y="254" fill="#0b0b0b" font-size="11" font-weight="600" text-anchor="start">pagesift-html -&gt; yolowhtml + dom 0.2.0</text>
+<text x="24" y="270" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">Streaming DOM, selectors &amp; Markdown</text>
+<rect x="295" y="236" width="270" height="44" rx="5" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="305" y="254" fill="#0b0b0b" font-size="11" font-weight="600" text-anchor="start">pagesift-syntax -&gt; yolowsyntax 0.2.1</text>
+<text x="305" y="270" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">373-lang code outlines + catch_unwind</text>
+<rect x="576" y="236" width="270" height="44" rx="5" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="586" y="254" fill="#0b0b0b" font-size="11" font-weight="600" text-anchor="start">pagesift-pdf* -&gt; yolowpdf* 0.3.0</text>
+<text x="586" y="270" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">PDF/OCR/GPU/Infer bounded by PdfBudget</text>
+<line x1="130" y1="296" x2="130" y2="313" stroke="#52514e" stroke-width="1.5"/>
+<polygon points="126,312 134,312 130,318" fill="#52514e"/>
+<text x="142" y="311" fill="#52514e" font-size="11" font-weight="400" text-anchor="start">Normalized Document AST, Chunks, Tables &amp; Provenance Spans</text>
+<rect x="0" y="318" width="860" height="118" rx="6" fill="#2a78d6" stroke="#2a78d6" stroke-width="1.5" fill-opacity="0.05"/>
+<text x="14" y="335" fill="#2a78d6" font-size="11" font-weight="600" text-anchor="start">3. SEMANTIC GRAPH, CONTEXT &amp; DETERMINISTIC VERIFICATION</text>
+<text x="846" y="335" fill="#52514e" font-size="11" font-weight="400" text-anchor="end">Backed by pagesift-store (AtomicTx) &amp; pagesift-flow (NUMA Pool)</text>
+<rect x="14" y="343" width="200" height="68" rx="5" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="24" y="358" fill="#0b0b0b" font-size="12" font-weight="600" text-anchor="start">DataGraph</text>
+<text x="24" y="372" fill="#2a78d6" font-size="10" font-weight="400" text-anchor="start">pagesift-graph</text>
+<text x="24" y="388" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">BLAKE3 provenance,</text>
+<text x="24" y="401" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">claims, conflicts, ?asOf=</text>
+<rect x="224" y="343" width="200" height="68" rx="5" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="234" y="358" fill="#0b0b0b" font-size="12" font-weight="600" text-anchor="start">Loop Sync</text>
+<text x="234" y="372" fill="#2a78d6" font-size="10" font-weight="400" text-anchor="start">pagesift-engine/sync</text>
+<text x="234" y="388" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">BurstDetector, delta</text>
+<text x="234" y="401" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">transfer, propagate</text>
+<rect x="434" y="343" width="200" height="68" rx="5" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="444" y="358" fill="#0b0b0b" font-size="12" font-weight="600" text-anchor="start">ContextPack</text>
+<text x="444" y="372" fill="#2a78d6" font-size="10" font-weight="400" text-anchor="start">pagesift-extract/context</text>
+<text x="444" y="388" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">SIMD sketch, UOT pack,</text>
+<text x="444" y="401" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">hybrid search, budget</text>
+<rect x="644" y="343" width="200" height="68" rx="5" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="654" y="358" fill="#0b0b0b" font-size="12" font-weight="600" text-anchor="start">Resolve</text>
+<text x="654" y="372" fill="#2a78d6" font-size="10" font-weight="400" text-anchor="start">pagesift-extract/resolve</text>
+<text x="654" y="388" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">7-layer Check, Counter,</text>
+<text x="654" y="401" fill="#52514e" font-size="10.5" font-weight="400" text-anchor="start">Gap, Live, PAV Learn</text>
+<text x="14" y="426" fill="#52514e" font-size="11" font-weight="400" text-anchor="start">Store &amp; Core Libs: ns=14 (Context), ns=15 ('r' Resolve; 'm'/'k'/'w' Mesh/Compute/Runtime libs) + Admission</text>
+<rect x="0" y="448" width="860" height="84" rx="6" fill="#eb6834" stroke="#eb6834" stroke-width="1.5" fill-opacity="0.05"/>
+<text x="14" y="467" fill="#eb6834" font-size="11" font-weight="600" text-anchor="start">4. LAYERED MEMORY SAFETY &amp; SINGLE ALLOCATOR BOUNDARY</text>
+<text x="846" y="467" fill="#52514e" font-size="11" font-weight="400" text-anchor="end">42 Workspace Crates · Zero Duplicate Global Allocators</text>
+<rect x="14" y="476" width="270" height="46" rx="5" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="24" y="492" fill="#0b0b0b" font-size="11" font-weight="600" text-anchor="start">17 #![forbid(unsafe_code)] Crates</text>
+<text x="24" y="506" fill="#52514e" font-size="10" font-weight="400" text-anchor="start">mesh, compute, runtime + 14 baseline crates</text>
+<text x="24" y="517" fill="#52514e" font-size="10" font-weight="400" text-anchor="start">(api, cluster, pagesift, policy, rustls, store...)</text>
+<rect x="295" y="476" width="270" height="46" rx="5" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="305" y="492" fill="#0b0b0b" font-size="11" font-weight="600" text-anchor="start">17 #![deny(unsafe_op_in_unsafe_fn)]</text>
+<text x="305" y="506" fill="#52514e" font-size="10" font-weight="400" text-anchor="start">16 #![deny(unsafe_code)] + pagesift-cdp;</text>
+<text x="305" y="517" fill="#52514e" font-size="10" font-weight="400" text-anchor="start">Audited SIMD/ring/Win32 // SAFETY: modules</text>
+<rect x="576" y="476" width="270" height="46" rx="5" fill="none" stroke="#e4e3df" stroke-width="1.2"/>
+<text x="586" y="492" fill="#0b0b0b" font-size="11" font-weight="600" text-anchor="start">pagesift-sys (Single Global Allocator)</text>
+<text x="586" y="506" fill="#52514e" font-size="10" font-weight="400" text-anchor="start">SmallCache + mallopt/trim_memory; never imports</text>
+<text x="586" y="517" fill="#52514e" font-size="10" font-weight="400" text-anchor="start">yolowpdf-sys or yolowhtml-sys allocators</text>
+</svg>

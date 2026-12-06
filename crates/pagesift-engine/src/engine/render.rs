@@ -275,9 +275,29 @@ impl Scraper {
             )
             .await
             else {
-                last_err.get_or_insert(pagesift_cdp::Error::Busy);
+                let err = if pool.has_live_slots() || self.has_live_browser_slots() {
+                    pagesift_cdp::Error::Busy
+                } else {
+                    match &self.browsers[i].0.source {
+                        pagesift_cdp::BrowserSource::Remote(_) => pagesift_cdp::Error::Connect(
+                            "timed out connecting to remote CDP endpoint".into(),
+                        ),
+                        pagesift_cdp::BrowserSource::Executable(_)
+                        | pagesift_cdp::BrowserSource::Auto => {
+                            pagesift_cdp::Error::Launch("timed out launching browser".into())
+                        }
+                    }
+                };
+                last_err.get_or_insert(err);
                 break;
             };
+            if self.launch_failed[i]
+                .lock()
+                .unwrap()
+                .is_some_and(|t| t.elapsed() < self.render_stats.launch_retry())
+            {
+                continue;
+            }
             ropts.timeout = deadline.saturating_duration_since(Instant::now());
             if non_chrome_itna_fallback
                 && let Some(ref budget) = itna_budget
@@ -714,6 +734,14 @@ impl Scraper {
             .map(|p| p.tab_capacity())
             .sum()
     }
+
+    /// 已初始化的各内核池里是否至少有一个活跃浏览器槽位。
+    fn has_live_browser_slots(&self) -> bool {
+        self.browsers
+            .iter()
+            .filter_map(|(_, cell)| cell.get().and_then(Option::as_ref))
+            .any(|p| p.has_live_slots())
+    }
 }
 
 /// 渲染失败归到哪类错误：调用方要据此决定重试、退避还是放弃。
@@ -818,5 +846,81 @@ fn wait_until(t: Option<&str>) -> pagesift_cdp::WaitUntil {
         Some("mutation-idle") => WaitUntil::MutationIdle,
         Some("media-idle" | "network-idle") => WaitUntil::LoadIdle,
         _ => WaitUntil::NetworkIdle,
+    }
+}
+
+#[cfg(test)]
+mod render_live_slots_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn concurrent_stalled_remote_does_not_misreport_busy_when_zero_live_slots() {
+        use tokio::io::AsyncWriteExt;
+
+        let remote_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let remote_port = remote_listener.local_addr().unwrap().port();
+        // Keep accepted connections open and silent so /json/version stalls permanently.
+        let remote_task = tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((stream, _)) = remote_listener.accept().await {
+                held.push(stream);
+            }
+        });
+
+        let page_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let page_port = page_listener.local_addr().unwrap().port();
+        let page_task = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = page_listener.accept().await {
+                tokio::spawn(async move {
+                    let _ = stream
+                        .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        .await;
+                });
+            }
+        });
+
+        let mut cfg = ScraperConfig::default();
+        cfg.fetcher.ssrf.allow_private_network = true;
+        cfg.policy.rate.default_interval = Duration::ZERO;
+        cfg.policy.rate.per_host_concurrency = 4;
+        cfg.browser = PoolConfig {
+            source: pagesift_cdp::BrowserSource::Remote(format!("http://127.0.0.1:{remote_port}")),
+            max_browsers: 1,
+            max_tabs_per_browser: 1,
+            min_browsers: 0,
+            min_available_memory_mb: 0,
+            health_check_interval: Duration::ZERO,
+            idle_timeout: Duration::ZERO,
+            launch_timeout: Duration::from_secs(5),
+            ..Default::default()
+        };
+        let scraper = Arc::new(Scraper::new(cfg).unwrap());
+
+        let opts = ScrapeOptions {
+            engine: Some("browser".into()),
+            timeout: Some(800),
+            ..Default::default()
+        };
+
+        let url = format!("http://127.0.0.1:{page_port}/page");
+        let mut tasks = Vec::new();
+        for _ in 0..3 {
+            let s = scraper.clone();
+            let u = url.clone();
+            let o = opts.clone();
+            tasks.push(tokio::spawn(async move { s.scrape(&u, &o).await }));
+        }
+        for t in tasks {
+            let err = t.await.unwrap().unwrap_err();
+            assert_ne!(
+                err.code,
+                ErrorCode::Busy,
+                "queued request must not report Busy when pool has zero live slots: {err:?}"
+            );
+            assert_eq!(err.code, ErrorCode::UpstreamError, "{err:?}");
+        }
+
+        remote_task.abort();
+        page_task.abort();
     }
 }

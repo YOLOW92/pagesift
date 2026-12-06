@@ -21,3 +21,4 @@ docs
 .worktree
 CLAUDE.md
 AGENTS.md
+tests_e2e

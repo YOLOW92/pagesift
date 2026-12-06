@@ -12,6 +12,7 @@ pub mod tokenize_unified;
 pub(crate) mod unit_cost;
 pub mod unit_match;
 pub mod unit_scan;
+mod unit_uot_plan;
 pub mod uot;
 
 pub use calib::{ContextLearnState, DriftGuardKind};

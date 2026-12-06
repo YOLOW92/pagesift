@@ -62,3 +62,4 @@ benchmarks/pdf/out/
 /benchmarks/fuzz-out/
 /bench/upstream
 /benchmarks/upstream/
+/tests_e2e/

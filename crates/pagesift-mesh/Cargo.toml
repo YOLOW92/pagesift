@@ -1,0 +1,22 @@
+[package]
+name = "pagesift-mesh"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "1.8 Mesh: federated knowledge discovery, originRoot alignment, zstd bundles, shared memory, events, and trust/anti-leakage"
+
+[dependencies]
+pagesift-compress = { version = "1.8.0", path = "../pagesift-compress" }
+pagesift-flow = { version = "1.8.0", path = "../pagesift-flow" }
+pagesift-graph = { version = "1.8.0", path = "../pagesift-graph" }
+pagesift-net = { version = "1.8.0", path = "../pagesift-net" }
+pagesift-stat = { version = "1.8.0", path = "../pagesift-stat" }
+pagesift-store = { version = "1.8.0", path = "../pagesift-store" }
+blake3 = { version = "1.8.7", features = ["pure"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.1"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["sync", "time", "macros", "rt"] }

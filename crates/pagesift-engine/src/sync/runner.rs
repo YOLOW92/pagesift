@@ -16,6 +16,7 @@ use crate::engine::Scraper;
 use crate::graph::now_ms;
 use crate::graph::stage::with_graph_stage;
 
+use super::aux_state::SyncAuxState;
 use super::budget::{TickBudgetLedger, is_budget_exhausted_step, unwrap_tick_step};
 use super::capture::{
     assess_capture_reliability, assess_document_capture, build_seeded_learner,
@@ -23,12 +24,15 @@ use super::capture::{
     prepare_rewritten_fetch_url, should_adopt_browser_escalation,
 };
 use super::inventory::{ensure_seeds_in_inventory, prune_out_of_scope_inventory};
+use super::propagate::RelatedResourceIndex;
 use super::reconcile::{
-    ExecutionTelemetry, HttpAttemptMeta, reconcile_candidate_failure, reconcile_candidate_success,
+    ExecutionTelemetry, HttpAttemptMeta, reconcile_candidate_failure_with_aux,
+    reconcile_candidate_success,
 };
 use super::scheduler::{
-    is_record_due, refresh_candidate_decision, select_tick_candidates_with_context,
+    is_record_due, refresh_candidate_decision, select_tick_candidates_with_aux,
 };
+use super::transfer::{PeerFamilyBundle, seed_cross_host_structural_families};
 
 /// 触发一次同步周期的运行选项。
 #[derive(Clone, Default)]
@@ -144,7 +148,8 @@ impl Scraper {
         prune_out_of_scope_inventory(&spec, &mut inventory);
         ensure_seeds_in_inventory(&spec, &mut inventory, started_at_ms);
 
-        let experience = FamilyExperienceTable::new();
+        let mut experience = FamilyExperienceTable::new();
+        let mut aux_state = SyncAuxState::default();
         if let Some(exp_bytes) = sync_store.get_experience_bytes(source_id).map_err(|e| {
             ApiError::new(
                 ErrorCode::Internal,
@@ -153,9 +158,12 @@ impl Scraper {
         })? && !exp_bytes.is_empty()
         {
             let _ = experience.decode_merge_json(&exp_bytes);
+            aux_state = SyncAuxState::decode_from_exp_bytes(&exp_bytes);
         }
 
+        let mut adapt_decisions = Vec::new();
         // G4 Reuse：同一租户作用域内若存在冷启动路径族，从同租户成熟兄弟源/族接种受控先验（严格禁止跨租户）
+        let mut peer_bundles: Vec<PeerFamilyBundle> = Vec::new();
         if let Ok(other_sources) = sync_store.list_sources() {
             let mut peer_stats: Vec<FamilyStats> = Vec::new();
             for other in other_sources {
@@ -166,11 +174,17 @@ impl Scraper {
                     && !bytes.is_empty()
                 {
                     let peer_tbl = FamilyExperienceTable::new();
+                    let peer_aux = SyncAuxState::decode_from_exp_bytes(&bytes);
                     if peer_tbl.decode_merge_json(&bytes) {
                         for mut st in peer_tbl.list_families() {
                             if st.transfer.tenant_id.is_none() && tenant.is_some() {
                                 st.transfer.tenant_id = tenant.map(str::to_string);
                             }
+                            let fam_aux = peer_aux.families.get(&st.family).cloned();
+                            peer_bundles.push(PeerFamilyBundle {
+                                stats: st.clone(),
+                                aux: fam_aux,
+                            });
                             peer_stats.push(st);
                         }
                     }
@@ -183,6 +197,21 @@ impl Scraper {
                 }
             }
         }
+        let cross_seeded = seed_cross_host_structural_families(
+            &inventory,
+            &experience,
+            &mut aux_state,
+            &peer_bundles,
+            tenant,
+            spec.allow_browser,
+        );
+        for fam in cross_seeded {
+            adapt_decisions.push(serde_json::json!({
+                "family": fam,
+                "action": "cross_host_structural_transfer_seeded",
+            }));
+        }
+        let mut related_index = RelatedResourceIndex::build(&inventory, &aux_state, &graph_store);
         let mut learner = build_seeded_learner(&inventory, &experience);
 
         let mut ledger = TickBudgetLedger::new(&spec.budget);
@@ -194,7 +223,6 @@ impl Scraper {
         let mut modified_resources = Vec::new();
         let mut migrated_resources = Vec::new();
         let mut disappeared_resources = Vec::new();
-        let mut adapt_decisions = Vec::new();
         let mut prepared_bundles = Vec::new();
         let mut active_subjects: BTreeSet<String> = BTreeSet::new();
         let mut visited_keys: BTreeSet<String> = BTreeSet::new();
@@ -266,10 +294,11 @@ impl Scraper {
                 .saturating_sub(ledger.requests_used)
                 .clamp(1, MAX_REQUESTS_PER_TICK_CAP);
             let wave_now_ms = now_ms().max(started_at_ms);
-            let (candidates, _, _) = select_tick_candidates_with_context(
+            let (candidates, _, _) = select_tick_candidates_with_aux(
                 &wave_spec,
                 &unvisited_vec,
                 &experience,
+                Some(&aux_state),
                 wave_now_ms,
                 run_opts.force_all,
                 ledger.browser_remaining_fraction(),
@@ -616,7 +645,9 @@ impl Scraper {
                             prev_state,
                             prev_doc_id,
                             &mut inventory,
-                            &experience,
+                            &mut experience,
+                            &mut aux_state,
+                            &mut related_index,
                             &mut learner,
                             &graph_store,
                             &mut prepared_bundles,
@@ -625,11 +656,12 @@ impl Scraper {
                             &mut modified_resources,
                             &mut migrated_resources,
                             &mut disappeared_resources,
+                            &mut adapt_decisions,
                         )?;
                     }
                     Err(e) => {
                         drop(page_lease);
-                        reconcile_candidate_failure(
+                        reconcile_candidate_failure_with_aux(
                             &spec,
                             &live_cand,
                             executed_strategy,
@@ -639,6 +671,8 @@ impl Scraper {
                             &e,
                             &mut inventory,
                             &experience,
+                            Some(&mut aux_state),
+                            Some(&related_index),
                             &graph_store,
                             &mut prepared_bundles,
                             &mut stats,
@@ -679,6 +713,7 @@ impl Scraper {
             inventory,
             visited_keys: &visited_keys,
             experience: &experience,
+            aux_state: &aux_state,
             ledger: &ledger,
             stats,
             budget_exhausted,
@@ -692,17 +727,20 @@ impl Scraper {
             active_subjects,
         })?;
 
-        // Release per-source Sync lock BEFORE optional Context catch-up so `sync_locks` and
-        // `context_locks` are never nested, eliminating lock-order inversion deadlocks.
+        // Release per-source Sync lock BEFORE optional Context/Resolve catch-up so `sync_locks`,
+        // `context_locks`, and `resolve_locks` are never nested, eliminating lock-order inversion deadlocks.
         drop(_source_guard);
 
         // Opt-in 1.6 Context incremental maintenance: O(1) in-memory hash probe (`has_meta`),
         // zero disk I/O and zero overhead when the source has not activated Context!
+        let mut context_synced = false;
         if store
             .context_for(tenant)
             .has_meta(source_id)
             .unwrap_or(false)
-            && let Err(e) = crate::context::sync_source_context(
+        {
+            context_synced = true;
+            if let Err(e) = crate::context::sync_source_context(
                 self,
                 tenant,
                 source_id,
@@ -710,11 +748,42 @@ impl Scraper {
                 None,
             )
             .await
+            {
+                tracing::warn!(
+                    source_id,
+                    error = %e,
+                    "post-sync context catchup failed"
+                );
+            }
+        }
+
+        // Opt-in 1.7 Resolve live propagation: guarded by `conclusion_ids` non-empty,
+        // running strictly after `_source_guard` release & `sync_source_context` completion.
+        let has_resolve = store
+            .resolve_for(tenant)
+            .get_meta()
+            .is_ok_and(|m| !m.conclusion_ids.is_empty());
+        let has_sync_changes = context_synced
+            || !delta.added_resources.is_empty()
+            || !delta.modified_resources.is_empty()
+            || !delta.migrated_resources.is_empty()
+            || !delta.disappeared_resources.is_empty()
+            || !delta.claim_transitions.is_empty()
+            || !delta.conflicts.is_empty();
+        if has_resolve
+            && has_sync_changes
+            && let Err(e) = crate::resolve::reconcile_changes(
+                self,
+                tenant,
+                vec![source_id.to_owned()],
+                pagesift_graph::resolve::ReconcileMode::Incremental,
+            )
+            .await
         {
             tracing::warn!(
                 source_id,
                 error = %e,
-                "post-sync context catchup failed"
+                "post-sync resolve reconcile failed"
             );
         }
 

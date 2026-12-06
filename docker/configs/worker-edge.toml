@@ -1,0 +1,28 @@
+# PageSift < 1 GiB 边缘节点（Edge Worker）配置模板
+# 适用于 edge-node / edge-ipv4-node 等低内存节点：关闭本地浏览器池、限制缓存体积，仅承接轻量 HTTP 抓取。
+
+[cache]
+enabled = true
+max_mb = 64
+
+[browser]
+max_browsers = 0
+min_available_memory_mb = 256
+
+[gpu]
+mode = "off"
+
+[ocr]
+enabled = false
+
+[cluster]
+role = "worker"
+id = "worker-edge"
+token = { env = "PAGESIFT_CLUSTER_TOKEN" }
+gateways = ["gateway:7700"]
+h2c = true
+# 跨公网 / IPv4-only（如 edge-ipv4-node）接入请配置网关公网 IPv4 地址与 TLS：
+# gateways = ["203.0.113.10:7700"]
+# [cluster.tls]
+# ca = "/etc/pagesift/certs/ca.pem"
+# server_name = "203.0.113.10"

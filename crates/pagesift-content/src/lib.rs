@@ -6,7 +6,11 @@
 //! assert_eq!(doc.markdown, "# Hi\n\nHello, world.\n");
 //! ```
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
+#![deny(unsafe_op_in_unsafe_fn)]
+
+#[allow(unsafe_code)]
+mod fast_filter;
 
 pub use yolowhtml::*;
 
@@ -33,38 +37,7 @@ impl DomTagFilter {
     /// Render the filtered HTML fragment from an already-parsed DOM tree without building a second
     /// DOM for `html`.
     pub fn apply_dom(&self, dom: &yolowhtml_dom::Html<'_>) -> String {
-        use yolowhtml_dom::{NodeRef, Tag};
-        let excluded = |n: NodeRef<'_>| n.is_element() && self.exclude.iter().any(|s| s.matches(n));
-        if self.include.is_empty() {
-            return dom.root().html_without(&excluded);
-        }
-        let head = dom
-            .root()
-            .descendants()
-            .find(|n| n.tag() == Some(Tag::Head));
-        // [策略] 包装骨架 html/head/body 与常见 head 元数据的初始预分配容量
-        let mut out = String::with_capacity(256);
-        out.push_str("<html><head>");
-        if let Some(head) = head {
-            for c in head.children() {
-                out.push_str(&c.html_without(&excluded));
-            }
-        }
-        out.push_str("</head><body>");
-        let included = |n: NodeRef<'_>| self.include.iter().any(|s| s.matches(n));
-        for n in dom.body().descendants() {
-            if !n.is_element() || !included(n) || excluded(n) {
-                continue;
-            }
-            if n.ancestors()
-                .any(|a| a.is_element() && (included(a) || excluded(a)))
-            {
-                continue;
-            }
-            out.push_str(&n.html_without(&excluded));
-        }
-        out.push_str("</body></html>");
-        out
+        fast_filter::apply_dom(&self.include, &self.exclude, dom)
     }
 
     /// Parse `html` with `scratch`, apply the filter on that DOM, and run `inspect` on the same
@@ -104,3 +77,6 @@ fn parse_selectors(items: &[String], field: &str) -> Result<Vec<yolowhtml_dom::S
         })
         .collect()
 }
+
+#[cfg(test)]
+mod m1_2b_tests;

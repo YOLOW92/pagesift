@@ -35,6 +35,7 @@ pub use quota::{AccountLimits, Hold, Refusal};
 use shard::Shard;
 pub use shard::{Commit, Expired};
 
+use crate::capabilities::NodeCapabilities;
 use crate::clock::{Clock, ms};
 use crate::hrw::HostMap;
 use crate::journal::{Entry, Journal, Record};
@@ -103,6 +104,8 @@ struct Members {
     rtt: HashMap<WorkerId, Duration>,
     /// 工人最近一次报告的准入容量（拉取时上报）；只算在成员表里的工人。
     capacity: HashMap<WorkerId, f64>,
+    /// 工人握手时报来的异构硬件能力画像。
+    capabilities: HashMap<WorkerId, NodeCapabilities>,
     map: Arc<HostMap>,
     changes: u64,
 }
@@ -160,9 +163,10 @@ impl Ledger {
         .next_power_of_two()
         .min(1 << SLOT_BITS);
         let map = Arc::new(HostMap::default());
+        let caps = Arc::new(HashMap::new());
         let slots = (0..n)
             .map(|_| Slot {
-                shard: Mutex::new(Shard::new(cfg.local, Arc::clone(&map))),
+                shard: Mutex::new(Shard::new(cfg.local, Arc::clone(&map), Arc::clone(&caps))),
                 queued: AtomicU64::new(0),
                 next_deadline: AtomicU64::new(u64::MAX),
                 quota: Mutex::default(),

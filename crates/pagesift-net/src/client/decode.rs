@@ -132,6 +132,21 @@ pub(super) fn decode_layer(
     data: &[u8],
     max: usize,
 ) -> (Vec<u8>, bool, Option<std::io::Error>) {
+    // [策略] 默认按 4x 压缩比预估输出缓冲容量
+    const DEFAULT_EXPAND_FACTOR: usize = 4;
+    // [策略] 高/危内存压力下初始预分配封顶 64 KiB，按需扩容以抑制峰值占用
+    const HIGH_PRESSURE_PREALLOC_CAP: usize = 64 * 1024;
+
+    let max = max.min(crate::resources::active_budget().memory_cap_bytes);
+    let high_pressure =
+        crate::resources::memory_pressure() >= crate::resources::MemoryPressure::High;
+    let est = data.len().saturating_mul(DEFAULT_EXPAND_FACTOR).min(max);
+    let prealloc = if high_pressure {
+        est.min(HIGH_PRESSURE_PREALLOC_CAP)
+    } else {
+        est
+    };
+
     let mut reader: Box<dyn Read + '_> = match coding {
         "gzip" | "x-gzip" => Box::new(flate2::read::MultiGzDecoder::new(data)),
         "deflate" => {
@@ -147,8 +162,9 @@ pub(super) fn decode_layer(
         }
         "br" => Box::new(brotli_decompressor::Decompressor::new(data, 16 * 1024)),
         "zstd" => {
+            let _threads = crate::offload::effective_zstd_threads();
             // 自研解码器一次解完；超限时留下已解好的完整块并标记截断
-            let mut out = Vec::with_capacity(data.len().saturating_mul(4).min(max));
+            let mut out = Vec::with_capacity(prealloc);
             return match pagesift_compress::decompress_into(data, &mut out, max) {
                 Ok(()) => (out, false, None),
                 Err(pagesift_compress::Error::TooLarge) => (out, true, None),
@@ -157,13 +173,13 @@ pub(super) fn decode_layer(
         }
         _ => unreachable!("decode_body 只传入已知编码"),
     };
-    let mut out = Vec::with_capacity(data.len().saturating_mul(4).min(max));
+    let mut out = Vec::with_capacity(prealloc);
     let mut buf = [0u8; 16 * 1024];
     loop {
         match reader.read(&mut buf) {
             Ok(0) => return (out, false, None),
             Ok(n) => {
-                let room = max - out.len();
+                let room = max.saturating_sub(out.len());
                 if n > room {
                     out.extend_from_slice(&buf[..room]);
                     return (out, true, None);

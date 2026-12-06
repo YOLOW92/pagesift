@@ -8,7 +8,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-yolowhtml = "0.1.3"
+yolowhtml.workspace = true
 
 [dev-dependencies]
 pagesift-testkit = { path = "../pagesift-testkit" }

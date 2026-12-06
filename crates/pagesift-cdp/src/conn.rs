@@ -1,12 +1,16 @@
 //! CDP 协议层：命令 id 与响应的对应、事件分发、flatten 模式的 session。
 
 use std::collections::{HashMap, HashSet};
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, oneshot};
+use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
@@ -14,6 +18,8 @@ use crate::error::{Error, Result};
 
 /// 截图和 PDF 的消息可能很大，放宽 tungstenite 的默认上限。
 const MAX_MESSAGE: usize = 512 << 20;
+// [策略] 未显式传超时时的默认 WebSocket 连接上限（秒），避免 OS TCP SYN 挂起 127s
+const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone)]
 pub struct Event {
@@ -86,12 +92,50 @@ pub struct Connection {
 
 impl Connection {
     pub async fn connect(ws_url: &str) -> Result<Connection> {
-        let config = WebSocketConfig::default()
-            .max_message_size(Some(MAX_MESSAGE))
-            .max_frame_size(Some(MAX_MESSAGE));
-        let (ws, _) = tokio_tungstenite::connect_async_with_config(ws_url, Some(config), true)
-            .await
-            .map_err(|e| Error::Connect(e.to_string()))?;
+        Self::connect_with_timeout(ws_url, DEFAULT_CONNECT_TIMEOUT).await
+    }
+
+    pub async fn connect_with_timeout(ws_url: &str, timeout: Duration) -> Result<Connection> {
+        let config = ws_config();
+        let (ws, _) = tokio::time::timeout(
+            timeout,
+            tokio_tungstenite::connect_async_with_config(ws_url, Some(config), true),
+        )
+        .await
+        .map_err(|_| Error::Connect("timed out connecting to CDP WebSocket".into()))?
+        .map_err(|e| Error::Connect(e.to_string()))?;
+        Ok(Self::from_ws_stream(ws))
+    }
+
+    pub(crate) async fn connect_addrs(
+        ws_url: &str,
+        addrs: &[SocketAddr],
+        timeout: Duration,
+    ) -> Result<Connection> {
+        let deadline = tokio::time::Instant::now() + timeout;
+        let stream = crate::endpoint::connect_tcp_addrs(addrs, timeout).await?;
+        let _ = stream.set_nodelay(true);
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(Error::Connect(
+                "timed out connecting to remote CDP endpoint".into(),
+            ));
+        }
+        let config = ws_config();
+        let (ws, _) = tokio::time::timeout(
+            remaining,
+            tokio_tungstenite::client_async_with_config(ws_url, stream, Some(config)),
+        )
+        .await
+        .map_err(|_| Error::Connect("timed out during CDP WebSocket handshake".into()))?
+        .map_err(|e| Error::Connect(e.to_string()))?;
+        Ok(Self::from_ws_stream(ws))
+    }
+
+    fn from_ws_stream<S>(ws: WebSocketStream<S>) -> Connection
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
         let (mut sink, mut stream) = ws.split();
         let (out, mut out_rx) = mpsc::unbounded_channel::<Message>();
         let inner = Arc::new(Inner {
@@ -129,7 +173,7 @@ impl Connection {
             }
         });
 
-        Ok(Connection { inner })
+        Connection { inner }
     }
 
     pub fn is_closed(&self) -> bool {
@@ -383,6 +427,12 @@ pub(crate) fn str_field(v: &Value, key: &str) -> Result<String> {
         .and_then(Value::as_str)
         .map(str::to_owned)
         .ok_or_else(|| Error::UnexpectedResponse(format!("missing `{key}`")))
+}
+
+fn ws_config() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .max_message_size(Some(MAX_MESSAGE))
+        .max_frame_size(Some(MAX_MESSAGE))
 }
 
 #[cfg(test)]

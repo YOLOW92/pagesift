@@ -108,7 +108,7 @@ macro_rules! codec_struct {
 
 codec_struct! {
     Fence { term, epoch }
-    Task { site, class, timeout, need, body }
+    Task { site, class, timeout, need, resource_need, body }
     StatsDelta { kind, seq, table }
     SiteState { site, wait, state }
 }

@@ -1,147 +1,213 @@
-//! 毫秒级 DOM 结构与语义特征提取器，实现快速多品类页面识别。
+//! 毫秒级 DOM 结构与语义特征提取器，实现零额外堆分配的多品类页面识别。
 
 use super::page_type::PageType;
-use pagesift_html::{Html, Tag};
+use pagesift_html::{Html, NodeRef, Tag};
+
+// [策略] DOM 显式遍历栈初始容量
+const STACK_INIT_CAP: usize = 64;
+// [策略] 电商产品识别最低语义分阈值
+const PRODUCT_SCORE_MIN: usize = 5;
+// [策略] 论坛帖子识别最低语义分阈值
+const FORUM_SCORE_MIN: usize = 4;
+// [策略] 文档页面识别最低代码块数阈值
+const DOC_CODE_BLOCKS_MIN: usize = 2;
+// [策略] 文档页面识别最低语义分阈值
+const DOC_SCORE_MIN: usize = 5;
+// [策略] 列表页面卡片数量阈值
+const LISTING_CARDS_MIN: usize = 6;
+// [策略] 文章段落数阈值
+const ARTICLE_PARAGRAPHS_MIN: usize = 5;
+// [策略] 文章语义分阈值
+const ARTICLE_SCORE_MIN: usize = 3;
+// [策略] DOM class/id/itemtype 语义命中加分
+const SEMANTIC_ATTR_WEIGHT: usize = 2;
+// [策略] 商品核心按钮命中加分
+const PRODUCT_BTN_WEIGHT: usize = 5;
+// [策略] 论坛互动按钮命中加分
+const FORUM_BTN_WEIGHT: usize = 3;
+// [策略] `<article>` 标签加分
+const ARTICLE_TAG_WEIGHT: usize = 3;
+
+/// 页面结构与语义特征摘要。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PageFeatureSummary {
+    pub url_hint: Option<PageType>,
+    pub product_score: usize,
+    pub forum_score: usize,
+    pub doc_score: usize,
+    pub article_score: usize,
+    pub listing_score: usize,
+    pub total_text_len: usize,
+    pub total_link_text_len: usize,
+    pub p_count: usize,
+    pub code_blocks: usize,
+    pub item_cards: usize,
+}
+
+#[inline]
+fn contains_ascii_ci(haystack: &str, needle_lower: &str) -> bool {
+    let h = haystack.as_bytes();
+    let n = needle_lower.as_bytes();
+    if n.is_empty() {
+        return true;
+    }
+    if h.len() < n.len() {
+        return false;
+    }
+    h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
+}
+
+#[inline]
+fn node_text_contains_ascii_ci(node: NodeRef<'_>, needle_lower: &str) -> bool {
+    for d in node.descendants() {
+        if let Some(txt) = d.as_text()
+            && contains_ascii_ci(txt, needle_lower)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// 提取页面 DOM 特征摘要（跳过 `Script`/`Style`/`Svg`，零每节点 `to_lowercase` 堆分配）。
+pub fn extract_features(doc: &Html<'_>, url: Option<&str>) -> PageFeatureSummary {
+    let mut sum = PageFeatureSummary::default();
+
+    if let Some(u) = url {
+        if contains_ascii_ci(u, "/product/")
+            || contains_ascii_ci(u, "/products/")
+            || contains_ascii_ci(u, "/item/")
+            || contains_ascii_ci(u, "/p/")
+        {
+            sum.url_hint = Some(PageType::Product);
+            return sum;
+        }
+        if contains_ascii_ci(u, "/forum/")
+            || contains_ascii_ci(u, "/thread/")
+            || contains_ascii_ci(u, "/t/")
+            || contains_ascii_ci(u, "/topic/")
+            || contains_ascii_ci(u, "/discuss/")
+        {
+            sum.url_hint = Some(PageType::Forum);
+            return sum;
+        }
+        if contains_ascii_ci(u, "/docs/")
+            || contains_ascii_ci(u, "/doc/")
+            || contains_ascii_ci(u, "/guide/")
+            || contains_ascii_ci(u, "/reference/")
+            || contains_ascii_ci(u, "/api/")
+        {
+            sum.url_hint = Some(PageType::Documentation);
+            return sum;
+        }
+    }
+
+    let mut stack: Vec<NodeRef<'_>> = Vec::with_capacity(STACK_INIT_CAP);
+    stack.push(doc.root());
+
+    while let Some(parent) = stack.pop() {
+        for node in parent.children() {
+            let Some(el) = node.as_element() else {
+                continue;
+            };
+            let tag = el.tag();
+            match tag {
+                Tag::Script | Tag::Style | Tag::Svg => continue,
+                Tag::P => {
+                    sum.p_count += 1;
+                    sum.total_text_len += node.text().len();
+                }
+                Tag::A => {
+                    sum.total_link_text_len += node.text().len();
+                }
+                Tag::Pre => {
+                    sum.code_blocks += 1;
+                }
+                Tag::Article => {
+                    sum.article_score += ARTICLE_TAG_WEIGHT;
+                }
+                _ => {}
+            }
+
+            for val in [el.attr("class"), el.attr("id"), el.attr("itemtype")]
+                .into_iter()
+                .flatten()
+            {
+                if contains_ascii_ci(val, "product")
+                    || contains_ascii_ci(val, "price")
+                    || contains_ascii_ci(val, "add-to-cart")
+                    || contains_ascii_ci(val, "addtocart")
+                    || contains_ascii_ci(val, "shopify")
+                {
+                    sum.product_score += SEMANTIC_ATTR_WEIGHT;
+                }
+                if contains_ascii_ci(val, "discourse")
+                    || contains_ascii_ci(val, "forum")
+                    || contains_ascii_ci(val, "thread")
+                    || contains_ascii_ci(val, "topic-body")
+                    || contains_ascii_ci(val, "reply-count")
+                {
+                    sum.forum_score += SEMANTIC_ATTR_WEIGHT;
+                }
+                if contains_ascii_ci(val, "api-doc")
+                    || contains_ascii_ci(val, "sidebar-nav")
+                    || contains_ascii_ci(val, "code-block")
+                    || contains_ascii_ci(val, "apireference")
+                {
+                    sum.doc_score += SEMANTIC_ATTR_WEIGHT;
+                }
+                if contains_ascii_ci(val, "product-card")
+                    || contains_ascii_ci(val, "grid-item")
+                    || contains_ascii_ci(val, "result-item")
+                {
+                    sum.item_cards += 1;
+                }
+            }
+
+            if matches!(tag, Tag::Button) {
+                if node_text_contains_ascii_ci(node, "add to cart")
+                    || node_text_contains_ascii_ci(node, "buy now")
+                    || node_text_contains_ascii_ci(node, "checkout")
+                {
+                    sum.product_score += PRODUCT_BTN_WEIGHT;
+                }
+                if node_text_contains_ascii_ci(node, "reply")
+                    || node_text_contains_ascii_ci(node, "new topic")
+                {
+                    sum.forum_score += FORUM_BTN_WEIGHT;
+                }
+            }
+
+            stack.push(node);
+        }
+    }
+
+    if sum.item_cards >= LISTING_CARDS_MIN {
+        sum.listing_score += LISTING_CARDS_MIN;
+    }
+    sum
+}
 
 /// 快速提取页面结构特征并判定品类类型（耗时 < 0.1ms）。
 pub fn classify(doc: &Html<'_>, url: Option<&str>) -> PageType {
-    // 1. URL 强提示判别
-    if let Some(u) = url {
-        let u_low = u.to_lowercase();
-        if u_low.contains("/product/")
-            || u_low.contains("/products/")
-            || u_low.contains("/item/")
-            || u_low.contains("/p/")
-        {
-            return PageType::Product;
-        }
-        if u_low.contains("/forum/")
-            || u_low.contains("/thread/")
-            || u_low.contains("/t/")
-            || u_low.contains("/topic/")
-            || u_low.contains("/discuss/")
-        {
-            return PageType::Forum;
-        }
-        if u_low.contains("/docs/")
-            || u_low.contains("/doc/")
-            || u_low.contains("/guide/")
-            || u_low.contains("/reference/")
-            || u_low.contains("/api/")
-        {
-            return PageType::Documentation;
-        }
+    let sum = extract_features(doc, url);
+    if let Some(hint) = sum.url_hint {
+        return hint;
     }
-
-    let mut product_score = 0;
-    let mut forum_score = 0;
-    let mut doc_score = 0;
-    let mut article_score = 0;
-    let mut listing_score = 0;
-
-    let mut total_text_len = 0;
-    let mut total_link_text_len = 0;
-    let mut p_count = 0;
-    let mut code_blocks = 0;
-    let mut item_cards = 0;
-
-    for node in doc.root().descendants() {
-        let Some(el) = node.as_element() else {
-            continue;
-        };
-
-        match el.tag() {
-            Tag::P => {
-                p_count += 1;
-                total_text_len += node.text().len();
-            }
-            Tag::A => {
-                total_link_text_len += node.text().len();
-            }
-            Tag::Pre => {
-                code_blocks += 1;
-            }
-            Tag::Article => {
-                article_score += 3;
-            }
-            _ => {}
-        }
-
-        // 检查 class / id 语义
-        for val in [el.attr("class"), el.attr("id"), el.attr("itemtype")]
-            .into_iter()
-            .flatten()
-        {
-            let low = val.to_lowercase();
-            if low.contains("product")
-                || low.contains("price")
-                || low.contains("add-to-cart")
-                || low.contains("addtocart")
-                || low.contains("shopify")
-            {
-                product_score += 2;
-            }
-            if low.contains("discourse")
-                || low.contains("forum")
-                || low.contains("thread")
-                || low.contains("topic-body")
-                || low.contains("reply-count")
-            {
-                forum_score += 2;
-            }
-            if low.contains("api-doc")
-                || low.contains("sidebar-nav")
-                || low.contains("code-block")
-                || low.contains("apireference")
-            {
-                doc_score += 2;
-            }
-            if low.contains("product-card")
-                || low.contains("grid-item")
-                || low.contains("result-item")
-            {
-                item_cards += 1;
-            }
-        }
-
-        // 按钮文本特征
-        if matches!(el.tag(), Tag::Button) {
-            let btn_txt = node.text().to_lowercase();
-            if btn_txt.contains("add to cart")
-                || btn_txt.contains("buy now")
-                || btn_txt.contains("checkout")
-            {
-                product_score += 5;
-            }
-            if btn_txt.contains("reply") || btn_txt.contains("new topic") {
-                forum_score += 3;
-            }
-        }
-    }
-
-    if item_cards >= 6 {
-        listing_score += 6;
-    }
-
-    if code_blocks >= 2 || doc_score >= 5 {
+    if sum.code_blocks >= DOC_CODE_BLOCKS_MIN || sum.doc_score >= DOC_SCORE_MIN {
         return PageType::Documentation;
     }
-
-    if product_score >= 5 && product_score > forum_score {
+    if sum.product_score >= PRODUCT_SCORE_MIN && sum.product_score > sum.forum_score {
         return PageType::Product;
     }
-
-    if forum_score >= 4 {
+    if sum.forum_score >= FORUM_SCORE_MIN {
         return PageType::Forum;
     }
-
-    if listing_score >= 6 && total_link_text_len * 2 >= total_text_len {
+    if sum.listing_score >= LISTING_CARDS_MIN && sum.total_link_text_len * 2 >= sum.total_text_len {
         return PageType::Listing;
     }
-
-    if p_count >= 5 || article_score >= 3 {
+    if sum.p_count >= ARTICLE_PARAGRAPHS_MIN || sum.article_score >= ARTICLE_SCORE_MIN {
         return PageType::Article;
     }
-
     PageType::General
 }

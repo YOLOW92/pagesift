@@ -5,6 +5,9 @@
 //!
 //! 唯一的元参数是风险水平 [`Delta`]；其余调优值都由数据和公式推出。
 
+#![deny(unsafe_code)]
+#![deny(unsafe_op_in_unsafe_fn)]
+
 pub mod beta;
 pub mod bocpd;
 pub mod calib;
@@ -32,6 +35,9 @@ pub mod verdict;
 pub mod window;
 
 pub use codec::{DecodeError, Reader, Writer};
+
+#[cfg(test)]
+mod m1_2a_tests;
 
 /// 可合并、可编码的统计量。
 pub trait Stat: Default + Clone + Send + Sync {

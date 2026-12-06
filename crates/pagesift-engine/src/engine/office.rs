@@ -83,11 +83,18 @@ fn member_markdown(
     use pagesift_office::Error as E;
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
     let out = if bytes.starts_with(b"%PDF-") {
+        let budget = pagesift_net::resources::active_budget();
+        let eff_deadline = pdf::clamp_deadline(deadline, budget.deadline_ms);
+        let pdf_budget = pagesift_pdf::PdfBudget::cpu_only(
+            1,
+            budget.memory_cap_bytes,
+            pdf::effective_deadline_ms(deadline, budget.deadline_ms),
+        );
         let popts = pagesift_pdf::Options {
-            timeout: deadline.map(|d| d.saturating_duration_since(Instant::now())),
+            timeout: eff_deadline.map(|d| d.saturating_duration_since(Instant::now())),
             ..Default::default()
         };
-        match pagesift_pdf::extract_with(bytes, &popts) {
+        match pagesift_pdf::extract_with_budget(bytes, &popts, &pdf_budget) {
             Ok(pdf) => {
                 let mut conv = Converted {
                     parts: pdf.pages.len(),
@@ -159,14 +166,26 @@ fn convert_with_room_inner(
         bool,
     )>,
 ) -> Result<Converted, pagesift_office::Error> {
+    let budget = pagesift_net::resources::active_budget();
+    let pressure = pagesift_net::resources::memory_pressure();
+    let max_threads = if pagesift_flow::Pool::in_worker() {
+        1
+    } else {
+        budget.effective_cpu_threads(pressure)
+    };
+    let eff_deadline = pdf::clamp_deadline(deadline, budget.deadline_ms);
+    let deadline_ms = pdf::effective_deadline_ms(deadline, budget.deadline_ms);
+    if deadline_ms == Some(0) || eff_deadline.is_some_and(|d| Instant::now() >= d) {
+        return Err(pagesift_office::Error::Timeout);
+    }
     let is_email = matches!(format, Format::Eml | Format::Mbox | Format::Msg)
         || capture.is_some_and(|(_, e)| e);
     let member_buf = capture.map(|(buf, _)| (buf, is_email));
     let member = |data: &[u8], name: &str, room: usize| {
-        member_markdown(data, name, room, deadline, member_buf)
+        member_markdown(data, name, room, eff_deadline, member_buf)
     };
     let mut opts = pagesift_office::Options {
-        deadline,
+        deadline: eff_deadline,
         html: Some(&html_to_markdown),
         member: Some(&member),
         ..Default::default()
@@ -174,13 +193,37 @@ fn convert_with_room_inner(
     if let Some(room) = room {
         opts.limits.max_output_bytes = room;
     }
+    opts.limits.max_output_bytes = opts.limits.max_output_bytes.min(budget.memory_cap_bytes);
+    opts.limits.max_total_bytes = opts
+        .limits
+        .max_total_bytes
+        .min(budget.memory_cap_bytes as u64);
+    opts.limits.max_entry_bytes = opts
+        .limits
+        .max_entry_bytes
+        .min(budget.memory_cap_bytes as u64);
     if format.decodes_text() {
         let (text, warning) = csv_text::decode(bytes, content_type);
         let mut doc = pagesift_office::convert_text(&text, format, &opts)?;
         doc.warnings.extend(warning);
         return Ok(doc);
     }
-    pagesift_office::convert(bytes, format, &opts)
+    type ZstdHookFn<'a> = &'a dyn Fn(&[u8], usize) -> Result<Vec<u8>, pagesift_office::Error>;
+    let zstd_hook: Option<ZstdHookFn<'_>> =
+        if max_threads <= 1 || budget.memory_cap_bytes < usize::MAX {
+            Some(&super::cpu::zstd_decompress_bounded)
+        } else {
+            None
+        };
+    pagesift_office::convert_with_budget_and_zstd(
+        bytes,
+        format,
+        &opts,
+        max_threads,
+        budget.memory_cap_bytes,
+        deadline_ms,
+        zstd_hook,
+    )
 }
 
 /// 同 [`office_markdown`]，另给文件来源的 Content-Type（响应头或上传时的）：CSV 按它的
@@ -303,7 +346,12 @@ impl Scraper {
         let (result, media, members) = cpu_task(move || {
             let started = Instant::now();
             let bytes = input.bytes.len();
-            let deadline = office_deadline(bytes, started, deadline);
+            let budget = pagesift_net::resources::active_budget();
+            let deadline = pdf::clamp_deadline(
+                Some(office_deadline(bytes, started, deadline)),
+                budget.deadline_ms,
+            )
+            .unwrap_or_else(|| office_deadline(bytes, started, deadline));
             let cap_buf = std::sync::Mutex::new(Vec::new());
             let result = convert_with_room_inner(
                 &input.bytes,

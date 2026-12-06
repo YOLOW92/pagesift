@@ -1,0 +1,19 @@
+# PageSift 独立单机模式（--mode standalone）配置模板
+# 无 [cluster] 配置段：零集群监听器、零日志传送、零协调开销。
+
+[server]
+host = "0.0.0.0"
+port = 3002
+persist_jobs = true
+
+[cache]
+enabled = true
+max_mb = 1024
+
+[browser]
+max_browsers = 2
+max_tabs_per_browser = 4
+min_available_memory_mb = 256
+
+[gpu]
+mode = "off"

@@ -18,6 +18,28 @@ impl ContextIndex {
         }
     }
 
+    /// Register or refresh derived higher-level asset dependencies (`Embedding`, `Summary`,
+    /// `FieldExtraction`, `PackCache`) for `unit` under `spec_stamp`.
+    pub fn register_derived_asset_deps(
+        &mut self,
+        unit: &KnowledgeUnit,
+        kinds: &[AssetKind],
+        spec_stamp: &AssetSpecStamp,
+    ) {
+        let entry = self
+            .derived_asset_deps
+            .entry(unit.unit_id.clone())
+            .or_default();
+        for &kind in kinds {
+            let dep = AssetDependency::from_unit(kind, unit, spec_stamp.clone());
+            if let Some(existing) = entry.iter_mut().find(|d| d.asset_kind == kind) {
+                *existing = dep;
+            } else {
+                entry.push(dep);
+            }
+        }
+    }
+
     /// Apply unit updates and retirements, reusing compatible derived assets when valid.
     ///
     /// Coalesces duplicate `unit_id` entries within the same batch (last-write-wins) and routes
@@ -68,12 +90,23 @@ impl ContextIndex {
             .iter()
             .filter(|&&uid| self.units.contains_key(uid))
             .count();
-        let spec_changed = &self.spec_stamp != target_spec;
+        let lex_spec_ok = self
+            .spec_stamp
+            .check_compatible(target_spec, AssetKind::LexicalIndex)
+            .is_ok();
+        let struct_spec_ok = self
+            .spec_stamp
+            .check_compatible(target_spec, AssetKind::StructureIndex)
+            .is_ok();
+        let core_spec_changed = !lex_spec_ok || !struct_spec_ok;
         let churn = active_upserts.len() + existing_retired_count;
-        let mode = if spec_changed && !self.units.is_empty() {
-            MaintenanceMode::FullRebuild {
-                reason: "asset_spec_stamp_updated".to_owned(),
-            }
+        let mode = if core_spec_changed && !self.units.is_empty() {
+            let reason = if !lex_spec_ok {
+                "lexical_asset_spec_incompatible".to_owned()
+            } else {
+                "structure_asset_spec_incompatible".to_owned()
+            };
+            MaintenanceMode::FullRebuild { reason }
         } else {
             choose_maintenance_mode(self.units.len(), churn, self.accumulated_tombstones)
         };
@@ -91,6 +124,15 @@ impl ContextIndex {
                         unit_id: uid.to_owned(),
                         reason: "unit_retired_or_withdrawn".to_owned(),
                     });
+                }
+                if let Some(derived) = self.derived_asset_deps.get(uid) {
+                    for d in derived {
+                        invalidated.push(AssetInvalidation {
+                            asset_kind: d.asset_kind,
+                            unit_id: uid.to_owned(),
+                            reason: "unit_retired_or_withdrawn".to_owned(),
+                        });
+                    }
                 }
             }
         }
@@ -129,7 +171,71 @@ impl ContextIndex {
                     }
                 }
             }
+            if let Some(derived) = self.derived_asset_deps.get_mut(&u.unit_id) {
+                derived.retain(|d| match d.validate(u, target_spec) {
+                    Ok(()) => {
+                        reused += 1;
+                        true
+                    }
+                    Err(reason) => {
+                        recomputed += 1;
+                        invalidated.push(AssetInvalidation {
+                            asset_kind: d.asset_kind,
+                            unit_id: u.unit_id.clone(),
+                            reason,
+                        });
+                        false
+                    }
+                });
+            }
         }
+
+        if core_spec_changed {
+            for (uid, u) in &self.units {
+                if touched_ids.contains(uid.as_str()) {
+                    continue;
+                }
+                if let Some(prev_deps) = self.deps.get(uid) {
+                    for d in prev_deps {
+                        match d.validate(u, target_spec) {
+                            Ok(()) => reused += 1,
+                            Err(reason) => {
+                                recomputed += 1;
+                                invalidated.push(AssetInvalidation {
+                                    asset_kind: d.asset_kind,
+                                    unit_id: uid.clone(),
+                                    reason,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        for (uid, u) in &self.units {
+            if touched_ids.contains(uid.as_str()) {
+                continue;
+            }
+            if let Some(derived) = self.derived_asset_deps.get_mut(uid) {
+                derived.retain(|d| match d.validate(u, target_spec) {
+                    Ok(()) => {
+                        reused += 1;
+                        true
+                    }
+                    Err(reason) => {
+                        recomputed += 1;
+                        invalidated.push(AssetInvalidation {
+                            asset_kind: d.asset_kind,
+                            unit_id: uid.clone(),
+                            reason,
+                        });
+                        false
+                    }
+                });
+            }
+        }
+        self.derived_asset_deps.retain(|_, list| !list.is_empty());
 
         self.spec_stamp = target_spec.clone();
 
@@ -139,6 +245,7 @@ impl ContextIndex {
                     self.units.remove(uid);
                     self.unit_lex.remove(uid);
                     self.deps.remove(uid);
+                    self.derived_asset_deps.remove(uid);
                 }
                 for &u in &active_upserts {
                     self.units.insert(u.unit_id.clone(), u.clone());
@@ -147,7 +254,9 @@ impl ContextIndex {
             }
             MaintenanceMode::Incremental => {
                 // [推导] 未触碰的存量活跃单元全部复用其 4 类派生索引资产（词法/草图/结构/图锚点）
-                reused += untouched_existing_units * 4;
+                if !core_spec_changed {
+                    reused += untouched_existing_units * 4;
+                }
                 for &uid in &retired_set {
                     if self.remove_unit_incremental(uid) {
                         self.accumulated_tombstones += 1;
@@ -209,6 +318,11 @@ impl ContextIndex {
     }
 
     fn remove_unit_incremental(&mut self, uid: &str) -> bool {
+        self.derived_asset_deps.remove(uid);
+        self.remove_unit_index_entries(uid)
+    }
+
+    fn remove_unit_index_entries(&mut self, uid: &str) -> bool {
         let Some(old_u) = self.units.remove(uid) else {
             return false;
         };
@@ -296,7 +410,7 @@ impl ContextIndex {
                 self.units.insert(uid, u);
                 return;
             }
-            self.remove_unit_incremental(&uid);
+            self.remove_unit_index_entries(&uid);
         }
 
         let lex = analyze_text(&u.text);

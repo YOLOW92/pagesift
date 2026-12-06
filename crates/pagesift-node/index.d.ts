@@ -483,6 +483,12 @@ export interface ScraperConfig {
   perHostConcurrency?: number
   /** 浏览器渲染时最多启动的浏览器进程数。 */
   maxBrowsers?: number
+  /** 浏览器可执行文件路径（Chrome、Chromium、Edge、Lightpanda 或 moli）；与 `browserRemote` 互斥。 */
+  browserExecutable?: string
+  /** 连接已经在运行的远程浏览器 CDP 端点（`ws://…` 或 `http://host:port`）；与 `browserExecutable` 互斥。 */
+  browserRemote?: string
+  /** 浏览器内核种类：`chrome`、`chromium`、`edge`、`lightpanda` 或 `moli`（不区分大小写；不写时按可执行文件名推断）。 */
+  browserEngine?: 'chrome' | 'chromium' | 'edge' | 'lightpanda' | 'moli'
   /**
    * 存储目录。给了才有页面缓存和选择器记忆（`extractSchema` 的自动重定位要它）；
    * 一个目录同时只能被一个进程打开。

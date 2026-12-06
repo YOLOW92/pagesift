@@ -4,7 +4,11 @@ use pagesift_api::{ApiError, ErrorCode};
 use pagesift_graph::VersionRecord;
 use pagesift_store::{VersionBundleRequest, VersionCommitRequest};
 
+use super::super::aux_state::SyncAuxState;
+use super::super::evidence::{DiffNature, SyncEvidenceClass, SyncImpactEvent};
 use super::super::inventory::new_discovered_record;
+use super::super::propagate::{RelatedResourceIndex, trigger_related_supplemental_checks};
+use super::super::scheduler::compute_next_due_at_ms_with_aux;
 use super::*;
 
 fn is_site_barrier_code(code: ErrorCode) -> bool {
@@ -17,7 +21,7 @@ fn is_site_barrier_code(code: ErrorCode) -> bool {
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(dead_code, clippy::too_many_arguments)]
 pub(in crate::sync) fn reconcile_candidate_failure(
     spec: &DataSourceSpec,
     cand: &ScheduledCandidate,
@@ -28,6 +32,41 @@ pub(in crate::sync) fn reconcile_candidate_failure(
     error: &ApiError,
     inventory: &mut BTreeMap<String, ResourceRecord>,
     experience: &FamilyExperienceTable,
+    graph_store: &GraphStore<'_>,
+    prepared_bundles: &mut Vec<PreparedVersionBundle>,
+    stats: &mut SyncTickStats,
+) -> Result<(), ApiError> {
+    reconcile_candidate_failure_with_aux(
+        spec,
+        cand,
+        strategy_used,
+        tenant_id,
+        step_cost_ms,
+        obs_time_ms,
+        error,
+        inventory,
+        experience,
+        None,
+        None,
+        graph_store,
+        prepared_bundles,
+        stats,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::sync) fn reconcile_candidate_failure_with_aux(
+    spec: &DataSourceSpec,
+    cand: &ScheduledCandidate,
+    strategy_used: AcquisitionStrategy,
+    tenant_id: Option<&str>,
+    step_cost_ms: f64,
+    obs_time_ms: u64,
+    error: &ApiError,
+    inventory: &mut BTreeMap<String, ResourceRecord>,
+    experience: &FamilyExperienceTable,
+    aux_state: Option<&mut SyncAuxState>,
+    related_index: Option<&RelatedResourceIndex>,
     graph_store: &GraphStore<'_>,
     prepared_bundles: &mut Vec<PreparedVersionBundle>,
     stats: &mut SyncTickStats,
@@ -96,8 +135,66 @@ pub(in crate::sync) fn reconcile_candidate_failure(
                 ..Default::default()
             },
         );
-        rec_mut.next_due_at_ms =
-            compute_next_due_at_ms(spec, rec_mut, fam_stats.as_ref(), obs_time_ms, false);
+        let fam_aux = aux_state.as_deref().and_then(|a| a.families.get(&fam_name));
+        let res_aux = aux_state.as_deref().and_then(|a| a.resources.get(&rec_key));
+        rec_mut.next_due_at_ms = compute_next_due_at_ms_with_aux(
+            spec,
+            rec_mut,
+            fam_stats.as_ref(),
+            obs_time_ms,
+            false,
+            res_aux,
+            fam_aux,
+        );
+    }
+
+    let ev_class = SyncEvidenceClass::TemporarilyUnreachable {
+        cause: if is_barrier {
+            "access_barrier"
+        } else {
+            "transport_error"
+        }
+        .to_string(),
+    };
+    if let Some(aux) = aux_state {
+        let existing_res = aux.resources.get(&rec_key).cloned().unwrap_or_default();
+        let (origin_root, origin_independent) = related_index
+            .and_then(|idx| idx.lineage_map().get(&rec_key))
+            .map(|l| (Some(l.origin_root_key.clone()), l.independent))
+            .unwrap_or((
+                existing_res.origin_root.clone(),
+                existing_res.origin_independent,
+            ));
+        let mirror_only = !origin_independent;
+        aux.push_impact(SyncImpactEvent {
+            resource_key: rec_key.clone(),
+            url: cand.record.url.clone(),
+            origin_root: origin_root.clone(),
+            mirror_only,
+            evidence_class: ev_class.clone(),
+            diff_nature: DiffNature::Unchanged,
+            observed_at_ms: obs_time_ms,
+            subject_keys: existing_res.subject_keys.clone(),
+        });
+        if let Some(idx) = related_index {
+            trigger_related_supplemental_checks(
+                idx,
+                spec,
+                &rec_key,
+                &cand.record.url,
+                &existing_res.subject_keys,
+                &existing_res.event_keys,
+                origin_root.as_deref(),
+                origin_independent,
+                &ev_class,
+                false,
+                0.0,
+                false,
+                obs_time_ms,
+                inventory,
+                stats,
+            );
+        }
     }
 
     let obs_outcome = ObservationOutcome::TransientFetchError {

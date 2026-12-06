@@ -123,6 +123,7 @@ mod tests {
             class: 1,
             timeout: Duration::from_secs(5),
             need: Resources::default().with(Resource::Memory, 1e6),
+            resource_need: Default::default(),
             body: b"https://example.org/".to_vec(),
         };
         let fence = Fence { term: 3, epoch: 2 };

@@ -20,8 +20,8 @@ use crate::codec::{codec_enum, codec_struct};
 use crate::ledger::snapshot::{DoneSnap, HoldSnap, ReqSnap, SeenSnap, TaskSnap, UsageSnap};
 use crate::types::{Error, Fence, StatKind, StatsDelta, Task, TaskId, WorkerId};
 
-/// [协议] 日志记录格式版本，放在每条记录的第一个字节；改布局时加一（4：加快照记录）
-pub const JOURNAL_VERSION: u8 = 4;
+/// [协议] 日志记录格式版本，放在每条记录的第一个字节；改布局时加一（5：任务附带异构资源需求）
+pub const JOURNAL_VERSION: u8 = 5;
 
 /// 存放日志的列表名。
 const LIST: &[u8] = b"cluster/journal";
@@ -268,6 +268,7 @@ mod tests {
             class: 3,
             timeout: Duration::from_millis(1500),
             need: Resources::default().with(Resource::Cpu, 0.25),
+            resource_need: Default::default(),
             body: b"url".to_vec(),
         };
         let fence = Fence { term: 2, epoch: 5 };

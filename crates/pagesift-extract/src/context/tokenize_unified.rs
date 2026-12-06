@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::chunk::is_cjk;
 
+#[path = "sketch_simd.rs"]
+mod sketch_simd;
+
 // [推导] 轻量特征投影桶数 16（2^4），配合 L2 归一化构成零外部依赖语义近似内积草图
 pub const SKETCH_DIM: usize = 16;
 // [协议] FNV-1a 64 位标准初始偏移基数（IETF draft-eastlake-fnv）
@@ -399,10 +402,7 @@ pub(crate) fn scan_years_into(text: &str, out: &mut BTreeSet<u64>) {
 
 /// Cosine similarity between two L2-normalized semantic sketches (`[0.0, 1.0]`).
 pub fn sketch_similarity(a: &[f32; SKETCH_DIM], b: &[f32; SKETCH_DIM]) -> f32 {
-    let mut dot = 0.0f32;
-    for i in 0..SKETCH_DIM {
-        dot += a[i] * b[i];
-    }
+    let dot = sketch_simd::dot_16(a, b);
     if dot.is_finite() {
         dot.clamp(0.0, 1.0)
     } else {
@@ -629,18 +629,9 @@ fn add_sketch_feature(sketch: &mut [f32; SKETCH_DIM], token: &str, weight: f32) 
 }
 
 fn normalize_l2(sketch: &mut [f32; SKETCH_DIM]) {
-    let mut norm_sq = 0.0f32;
-    for v in sketch.iter() {
-        norm_sq += v * v;
-    }
     // Preserve true signed Rademacher coordinates on the unit sphere so zero-overlap OOD texts
     // retain unbiased E[<phi(x), phi(y)>] = 0 (Weinberger et al. 2009) instead of positive quadrant bias!
-    if norm_sq > 0.0 && norm_sq.is_finite() {
-        let inv = 1.0 / norm_sq.sqrt();
-        for v in sketch.iter_mut() {
-            *v *= inv;
-        }
-    }
+    sketch_simd::normalize_l2_16(sketch);
 }
 
 fn fnv1a(bytes: &[u8]) -> u64 {

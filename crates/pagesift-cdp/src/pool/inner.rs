@@ -106,11 +106,24 @@ pub(super) async fn health_loop(pool: Weak<PoolInner>) {
 }
 
 impl PoolInner {
+    pub(super) fn sync_live_slots(&self, st: &PoolState) {
+        let live = st.slots.iter().filter(|s| !s.dead).count();
+        self.live_slots.store(live, Ordering::Release);
+    }
+
     /// 启动一个浏览器，耗时记进启动上限的学习：成功 = 完成，超时 = 截尾，别的失败不计。
     pub(super) async fn launch_slot(&self, id: u64) -> Result<Slot> {
+        self.launch_slot_with_budget(id, None).await
+    }
+
+    async fn launch_slot_with_budget(&self, id: u64, budget: Option<Duration>) -> Result<Slot> {
         let (prior, cap) = (self.launch.prior(), self.launch.cap());
+        let limit = match budget {
+            Some(b) => cap.min(b),
+            None => cap,
+        };
         let started = Instant::now();
-        let r = self.launch_slot_within(id, cap).await;
+        let r = self.launch_slot_within(id, limit).await;
         match &r {
             Ok(_) => self.launch.done(started.elapsed(), prior),
             Err(Error::Launch(m)) if m.contains("timed out") => {
@@ -121,11 +134,30 @@ impl PoolInner {
         r
     }
 
+    fn timeout_err(&self, msg: &str) -> Error {
+        match &self.source {
+            Source::Remote(_) => Error::Connect(msg.into()),
+            Source::Local(_) => Error::Launch(msg.into()),
+        }
+    }
+
     async fn launch_slot_within(&self, id: u64, timeout: Duration) -> Result<Slot> {
+        let deadline = tokio::time::Instant::now() + timeout;
         let (conn, process) = match &self.source {
             Source::Remote(endpoint) => {
-                let ws = launch::resolve_endpoint(endpoint).await?;
-                (Connection::connect(&ws).await?, None)
+                let (ws, addrs) = crate::endpoint::resolve_and_check_remote(
+                    endpoint,
+                    self.guard.as_ref(),
+                    timeout,
+                )
+                .await?;
+                let rem = deadline.saturating_duration_since(tokio::time::Instant::now());
+                if rem.is_zero() {
+                    return Err(Error::Connect(
+                        "timed out connecting to remote CDP endpoint".into(),
+                    ));
+                }
+                (Connection::connect_addrs(&ws, &addrs, rem).await?, None)
             }
             Source::Local(spec) => {
                 let spec = LaunchSpec {
@@ -133,7 +165,14 @@ impl PoolInner {
                     ..spec.clone()
                 };
                 let p = BrowserProcess::launch(&spec).await?;
-                match Connection::connect(p.ws_url()).await {
+                let rem = deadline.saturating_duration_since(tokio::time::Instant::now());
+                if rem.is_zero() {
+                    p.shutdown().await;
+                    return Err(Error::Launch(
+                        "timed out connecting to local browser DevTools endpoint".into(),
+                    ));
+                }
+                match Connection::connect_with_timeout(p.ws_url(), rem).await {
                     Ok(c) => (c, Some(p)),
                     Err(e) => {
                         p.shutdown().await;
@@ -142,11 +181,15 @@ impl PoolInner {
                 }
             }
         };
-        let version =
-            tokio::time::timeout(timeout, conn.call("Browser.getVersion", json!({}), None))
+        let rem = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let version = if rem.is_zero() {
+            Err(self.timeout_err("Browser.getVersion timed out"))
+        } else {
+            tokio::time::timeout(rem, conn.call("Browser.getVersion", json!({}), None))
                 .await
-                .map_err(|_| Error::Launch("Browser.getVersion timed out".into()))
-                .and_then(|r| r);
+                .map_err(|_| self.timeout_err("Browser.getVersion timed out"))
+                .and_then(|r| r)
+        };
         let version = match version {
             Ok(v) => v,
             Err(e) => {
@@ -248,7 +291,12 @@ impl PoolInner {
         }
     }
 
-    pub(super) async fn acquire(self: Arc<Self>) -> Result<Lease> {
+    pub(super) async fn acquire(
+        self: Arc<Self>,
+        budget: Duration,
+        queued_busy: &AtomicBool,
+    ) -> Result<Lease> {
+        let deadline = tokio::time::Instant::now() + budget;
         loop {
             let notified = self.notify.notified();
             tokio::pin!(notified);
@@ -291,11 +339,15 @@ impl PoolInner {
                         None
                     }
                     _ => {
+                        if st.slots.iter().any(|s| !s.dead) {
+                            queued_busy.store(true, Ordering::Relaxed);
+                        }
                         self.waited.store(true, Ordering::Relaxed);
                         None
                     }
                 };
                 recheck = Self::memory_recheck(&st);
+                self.sync_live_slots(&st);
                 (lease, finished)
             };
             for s in finished {
@@ -309,7 +361,12 @@ impl PoolInner {
                 // launching count cancellation-safe so a timeout during a
                 // slow browser startup cannot leave the pool permanently full.
                 let launch = LaunchReservation::new(self.clone());
-                let r = self.launch_slot(id).await;
+                let rem = deadline.saturating_duration_since(tokio::time::Instant::now());
+                let r = if rem.is_zero() {
+                    Err(self.timeout_err("timed out before connecting to browser"))
+                } else {
+                    self.launch_slot_with_budget(id, Some(rem)).await
+                };
                 let mut st = self.state.lock().await;
                 launch.finish(&mut st);
                 let r = match r {
@@ -320,6 +377,7 @@ impl PoolInner {
                     }
                     Ok(slot) => {
                         st.slots.push(slot);
+                        self.sync_live_slots(&st);
                         let l = self.lease(st.slots.last_mut().unwrap());
                         drop(st);
                         Ok(l)
@@ -351,7 +409,9 @@ impl PoolInner {
                     self.open_idle(s);
                 }
             }
-            Self::take_idle_finished(&mut st)
+            let out = Self::take_idle_finished(&mut st);
+            self.sync_live_slots(&st);
+            out
         };
         for s in finished {
             s.shutdown().await;
@@ -383,7 +443,9 @@ impl PoolInner {
                     self.open_idle(s);
                 }
             }
-            Self::take_idle_finished(&mut st)
+            let out = Self::take_idle_finished(&mut st);
+            self.sync_live_slots(&st);
+            out
         };
         for s in finished {
             s.shutdown().await;
@@ -391,7 +453,7 @@ impl PoolInner {
         self.notify.notify_waiters();
     }
 
-    pub(super) async fn health_check(&self) {
+    pub(super) async fn health_check(self: &Arc<Self>) {
         let idle: Vec<(u64, Connection)> = {
             let st = self.state.lock().await;
             st.slots
@@ -430,43 +492,60 @@ impl PoolInner {
                     }
                 }
             }
-            let finished = Self::take_idle_finished(&mut st);
-            while !st.closed
-                && st.slots.len() + st.launching < self.cfg.min_browsers.min(self.cfg.max_browsers)
-            {
-                st.next_id += 1;
-                let id = st.next_id;
-                match self.launch_slot(id).await {
-                    Ok(mut slot) => {
-                        self.open_idle(&mut slot);
-                        st.slots.push(slot);
-                    }
-                    Err(e) => {
-                        tracing::warn!(error = %e, "failed to relaunch browser");
-                        break;
-                    }
-                }
-            }
-            finished
+            let out = Self::take_idle_finished(&mut st);
+            self.sync_live_slots(&st);
+            out
         };
         for s in finished {
             s.shutdown().await;
+        }
+        let min_target = self.cfg.min_browsers.min(self.cfg.max_browsers);
+        loop {
+            let id = {
+                let mut st = self.state.lock().await;
+                if st.closed || st.slots.len() + st.launching >= min_target {
+                    break;
+                }
+                st.next_id += 1;
+                st.launching += 1;
+                st.next_id
+            };
+            let res = LaunchReservation::new(self.clone());
+            let launched = self.launch_slot(id).await;
+            let mut st = self.state.lock().await;
+            res.finish(&mut st);
+            match launched {
+                Ok(slot) if st.closed => {
+                    drop(st);
+                    slot.shutdown().await;
+                    break;
+                }
+                Ok(mut slot) => {
+                    self.open_idle(&mut slot);
+                    st.slots.push(slot);
+                    self.sync_live_slots(&st);
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "failed to relaunch browser");
+                    break;
+                }
+            }
         }
         self.notify.notify_waiters();
     }
 }
 
-struct LaunchReservation {
+pub(super) struct LaunchReservation {
     pool: Arc<PoolInner>,
     done: bool,
 }
 
 impl LaunchReservation {
-    fn new(pool: Arc<PoolInner>) -> LaunchReservation {
+    pub(super) fn new(pool: Arc<PoolInner>) -> LaunchReservation {
         LaunchReservation { pool, done: false }
     }
 
-    fn finish(mut self, st: &mut PoolState) {
+    pub(super) fn finish(mut self, st: &mut PoolState) {
         debug_assert!(st.launching > 0);
         st.launching = st.launching.saturating_sub(1);
         self.done = true;
@@ -476,6 +555,13 @@ impl LaunchReservation {
 impl Drop for LaunchReservation {
     fn drop(&mut self) {
         if self.done {
+            return;
+        }
+        if let Ok(mut st) = self.pool.state.try_lock() {
+            debug_assert!(st.launching > 0);
+            st.launching = st.launching.saturating_sub(1);
+            drop(st);
+            self.pool.notify.notify_waiters();
             return;
         }
         let pool = self.pool.clone();

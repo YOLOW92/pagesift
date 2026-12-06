@@ -256,6 +256,11 @@ fn resolution(limit: f64) -> f64 {
 ///   只在本窗名额用满时向上探测一步 `√limit`（同 [`GradientLimit`] 的加性项），且不超过 `room`；
 ///   探测的步长并入 `P`（过程噪声），即"在 `N*` 两侧小幅扰动"；
 /// - 其余情况不动。
+// [策略] 指数遗忘因子 λ_f = 0.985（半衰期约 46 窗），平衡稳态精度与负载切换响应速度
+const DEFAULT_USL_FORGETTING: f64 = 0.985;
+// [推导] 线性化 N/X = a + bN + cN² 消耗 3 个自由度
+const USL_PARAM_COUNT: f64 = 3.0;
+
 #[derive(Debug, Clone)]
 pub struct UslLimit {
     usl: Usl,
@@ -269,13 +274,23 @@ pub struct UslLimit {
 
 impl UslLimit {
     pub fn new(prior: f64, delta: Delta) -> Self {
+        Self::with_forgetting(prior, delta, DEFAULT_USL_FORGETTING)
+    }
+
+    pub fn with_forgetting(prior: f64, delta: Delta, forgetting: f64) -> Self {
         Self {
-            usl: Usl::default(),
+            usl: Usl::with_forgetting(forgetting),
             points: 0,
             limit: prior.max(1.0),
             var: f64::INFINITY,
             delta,
         }
+    }
+
+    pub fn reset_model(&mut self) {
+        self.usl.reset();
+        self.points = 0;
+        self.var = f64::INFINITY;
     }
 
     pub fn limit(&self) -> f64 {
@@ -305,8 +320,7 @@ impl UslLimit {
         }
         let room = room.max(0.0);
         let fit = self.usl.fit(self.delta).filter(|f| f.peak.is_finite());
-        // [推导] 残差自由度 n − 3：线性化 N/X = a + bN + cN² 有三个系数
-        let dof = self.points.saturating_sub(3) as f64;
+        let dof = (self.usl.effective_points() - USL_PARAM_COUNT).max(0.0);
         match fit {
             Some(f) if f.peak_lower > 1.0 && dof > 0.0 => {
                 let t = t_quantile(1.0 - self.delta.get(), dof);
