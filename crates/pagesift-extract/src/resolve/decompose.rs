@@ -6,7 +6,9 @@ use std::collections::BTreeSet;
 
 use pagesift_graph::resolve::{AtomicClaim, ClaimQuantifier};
 
-use crate::context::tokenize_unified::{MAX_YEAR, MIN_YEAR, analyze_text, scan_years_into};
+use crate::context::tokenize_unified::{
+    MAX_YEAR, MIN_YEAR, analyze_text, is_currency_or_quantity_token, scan_years_into,
+};
 
 // [策略] 单次声明拆分最大原子声明上限 64，防止超长输入造成 O(N*M) 核验延迟尖峰
 pub const MAX_DECOMPOSED_CLAIMS: usize = 64;
@@ -75,6 +77,7 @@ pub fn analyze_atomic_claim(index: usize, text: &str) -> AtomicClaim {
     for raw_sym in &lex.exact_symbols {
         let sym = raw_sym.trim_end_matches(['.', ',', ';', ':', '?', '!', ')', ']', '"', '\'']);
         let is_real_symbol = !sym.is_empty()
+            && !is_currency_or_quantity_token(sym)
             && (sym.contains('_')
                 || sym.contains('-')
                 || sym.contains("::")

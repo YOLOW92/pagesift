@@ -6,8 +6,8 @@
 //! 5. Scanned-PDF `BudgetedOcr` reverification with `active_budget()`, R4 GPU guard & `ocr_reverified`
 //! 6. Normalized `originRoot` lineage & MCS vulnerability export in `handle_get` / `handle_graph`
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::Router;
@@ -29,15 +29,13 @@ use crate::resolve::{
     reverify_scanned_image_with_budgeted_ocr, verify_incremental_full_consistency,
 };
 
-static RESOLVE_BUDGET_LOCK: Mutex<()> = Mutex::new(());
-
 struct BudgetGuard {
     _lock: std::sync::MutexGuard<'static, ()>,
 }
 
 impl BudgetGuard {
     fn set(budget: ExecutionBudget) -> Self {
-        let g = RESOLVE_BUDGET_LOCK
+        let g = crate::engine::GLOBAL_BUDGET_TEST_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         set_execution_budget(budget);
@@ -364,7 +362,7 @@ fn budgeted_ocr_direct_reverification_enforces_r4_gpu_guard_and_active_budget() 
 
     // Under explicit CPU-only execution budget (R4 GPU cap = 0), CUDA OCR MUST be rejected!
     {
-        let _guard = BudgetGuard::set(ExecutionBudget::cpu_only(2, 32 << 20, Some(5_000)));
+        let _guard = BudgetGuard::set(ExecutionBudget::cpu_only(2, usize::MAX, Some(5_000)));
         let gpu_ocr = Arc::new(FakeOcr::new("cuda:0", "Invoice total is $420/yr"));
         let err = reverify_pdf_bytes_with_budgeted_ocr(&pdf_bytes, gpu_ocr.clone(), 4, None)
             .expect_err("R4 budget must forbid cuda:0 OCR");
@@ -393,7 +391,7 @@ fn budgeted_ocr_direct_reverification_enforces_r4_gpu_guard_and_active_budget() 
 
     // Zero deadline budget MUST fail fast with Timeout
     {
-        let _guard = BudgetGuard::set(ExecutionBudget::cpu_only(1, 32 << 20, Some(0)));
+        let _guard = BudgetGuard::set(ExecutionBudget::cpu_only(1, usize::MAX, Some(0)));
         let cpu_ocr = Arc::new(FakeOcr::new("cpu", "Invoice total is $420/yr"));
         let err = reverify_pdf_bytes_with_budgeted_ocr(&pdf_bytes, cpu_ocr, 4, None)
             .expect_err("0 ms deadline must fail");
@@ -431,7 +429,7 @@ async fn engine_pipeline_ocr_reverification_and_origin_root_export_and_live_voi_
 
     // Ensure CPU-only active budget for R4 compliance during OCR reverification
     {
-        let _guard = BudgetGuard::set(ExecutionBudget::cpu_only(2, 64 << 20, Some(10_000)));
+        let _guard = BudgetGuard::set(ExecutionBudget::cpu_only(2, usize::MAX, Some(10_000)));
         let ocr_resp = dispatch(
             &scraper,
             None,
@@ -785,7 +783,7 @@ async fn ocr_reverify_enforces_page_budget_redirect_allowlist_persist_flag_asof_
     let scraper = make_test_scraper(dir.path(), Some(cpu_ocr.clone()));
 
     {
-        let _guard = BudgetGuard::set(ExecutionBudget::cpu_only(2, 64 << 20, Some(10_000)));
+        let _guard = BudgetGuard::set(ExecutionBudget::cpu_only(2, usize::MAX, Some(10_000)));
 
         // Finding 1a: Exhausted caller PageBudget MUST prevent OCR scrape (0 OCR calls!)
         let exhausted = crate::resolve::dispatch_with_budget(

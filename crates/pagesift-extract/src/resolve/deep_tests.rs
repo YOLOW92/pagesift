@@ -708,3 +708,67 @@ fn numeric_parse_guards_against_sum_cannibalization_cross_dim_reverse_order_and_
         );
     }
 }
+
+#[test]
+fn price_and_unit_tokens_never_become_entity_anchors_and_price_change_is_refuted() {
+    use crate::context::analyze_text;
+    use crate::resolve::decompose_claims;
+
+    // Sentence-ending `.`/`!`/`?`, decimal currencies, and numeric+unit tokens must not enter `exact_symbols`
+    // or `sym:` entity anchors, while real dotted identifiers remain preserved.
+    let lex = analyze_text(
+        "Plan Pro costs $99/yr. Decimal tier costs $99.99/yr! Latency is 12.5ms? See pagesift.toml and std.io.read.",
+    );
+    assert!(!lex.exact_symbols.contains("$99/yr"));
+    assert!(!lex.exact_symbols.contains("$99/yr."));
+    assert!(!lex.exact_symbols.contains("$99.99/yr"));
+    assert!(!lex.exact_symbols.contains("12.5ms"));
+    assert!(lex.exact_symbols.contains("pagesift.toml"));
+    assert!(lex.exact_symbols.contains("std.io.read"));
+
+    for claim_text in [
+        "Plan Pro costs $99/yr.",
+        "Plan Pro costs $99.99/yr.",
+        "Plan Pro latency is 12.5ms.",
+    ] {
+        let claims = decompose_claims(claim_text, &[]);
+        assert_eq!(claims.len(), 1);
+        assert!(
+            !claims[0]
+                .entity_anchors
+                .iter()
+                .any(|a| a.starts_with("sym:")),
+            "quantity token leaked into sym: anchors for '{claim_text}': {:?}",
+            claims[0].entity_anchors
+        );
+    }
+
+    // Price change from `$99/yr.` / `$99.99/yr` to `$149/yr.` MUST evaluate to `Refuted`, never `Insufficient`.
+    let mut idx = ContextIndex::default();
+    add_doc(
+        &mut idx,
+        "https://vendor.example/pricing",
+        "# Pricing\n\nPlan Pro costs $149/yr.\n",
+        "vendor.example",
+        true,
+        None,
+    );
+    let mut learn = ResolveLearnState::default();
+    for answer in ["Plan Pro costs $99/yr.", "Plan Pro costs $99.99/yr."] {
+        let conclusion = verify_answer_deterministic(
+            &ResolveCheckRequest {
+                answer: answer.to_owned(),
+                ..ResolveCheckRequest::default()
+            },
+            &idx,
+            &[],
+            &mut learn,
+            1_770_000_000_000,
+        );
+        assert_eq!(
+            conclusion.state,
+            ResolutionState::Refuted,
+            "price change to $149/yr. must refute '{answer}', got {conclusion:?}"
+        );
+    }
+}

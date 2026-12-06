@@ -156,11 +156,17 @@ pub(crate) async fn cpu_task_keyed<T: Send + 'static>(
 }
 
 #[cfg(test)]
+pub(crate) static GLOBAL_BUDGET_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
 mod m1_3a_cpu_tests {
     use super::*;
 
     #[test]
     fn pressure_hook_throttles_and_recovers_on_sync() {
+        let _budget_lock = GLOBAL_BUDGET_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         install();
         let base = pool().workers();
         let prev = pagesift_net::resources::active_budget();

@@ -646,8 +646,12 @@ pub fn refresh(expected_inflight: usize) -> Option<u64> {
         MemoryPressure::High => raw_per_page / 2,
         MemoryPressure::Critical => raw_per_page / QUARTER_DENOM as u64,
     };
+    // [策略] 极端内存压力或瞬时预算归零时保留 64 KiB 正文读取底线，避免 body_cap 退化为 0 导致 HTTP 静默空包
+    const MIN_BODY_CAP_BYTES: usize = 64 * 1024;
     BODY_CAP.store(
-        usize::try_from(scaled_per_page).unwrap_or(usize::MAX),
+        usize::try_from(scaled_per_page)
+            .unwrap_or(usize::MAX)
+            .max(MIN_BODY_CAP_BYTES),
         Ordering::Release,
     );
     Some(budget)
@@ -1171,7 +1175,8 @@ mod tests {
             assert_eq!(body_cap(15 << 20), 15 << 20);
         }
         refresh(64);
-        assert!(body_cap(15 << 20) <= 15 << 20);
+        let cap = body_cap(15 << 20);
+        assert!((64 * 1024..=15 << 20).contains(&cap));
         assert!(memory_room(0.0) >= 0.0 && fd_room(1.0) >= 0.0);
     }
 }

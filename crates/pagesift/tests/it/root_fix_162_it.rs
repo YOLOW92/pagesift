@@ -55,6 +55,24 @@ async fn send_json(
     (status, json)
 }
 
+/// 上一阶段的 `Store` 句柄可能仍在 CPU 工人线程上释放（作业结果先回传、闭包捕获后析构），
+/// 高并发全量测试下目录锁会短暂未释放：有限次重试 `WouldBlock`，其他错误立即失败。
+async fn open_store(dir: &std::path::Path) -> Store {
+    // [策略] 最多重试 500 次、每次让出 10 ms（上限约 5 s），只容忍上一阶段句柄的延迟析构
+    for _ in 0..500 {
+        let mut sc_cfg = pagesift_store::Config::new(dir);
+        sc_cfg.background = false;
+        match Store::open(sc_cfg) {
+            Ok(store) => return store,
+            Err(pagesift_store::Error::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            Err(e) => panic!("open store: {e:?}"),
+        }
+    }
+    panic!("store directory lock was never released");
+}
+
 #[test]
 fn upgrade_matrix_160_161_162_and_dual_namespace_fail_closed() {
     let rt = runtime();
@@ -74,9 +92,7 @@ fn upgrade_matrix_160_161_162_and_dual_namespace_fail_closed() {
         // Step 1: First write authentic 1.6.1 SHA-256 namespaces via the HTTP router on a fresh store
         // (for `k_161_fresh` and `k_dual`, simulating a 1.6.1 run that wrote into SHA-256 space).
         {
-            let mut sc_cfg = pagesift_store::Config::new(dir.path());
-            sc_cfg.background = false;
-            let store = Store::open(sc_cfg).unwrap();
+            let store = open_store(dir.path()).await;
             let mut cfg = ScraperConfig {
                 store: Some(store.clone()),
                 ..Default::default()
@@ -130,9 +146,7 @@ fn upgrade_matrix_160_161_162_and_dual_namespace_fail_closed() {
         // Step 2: Seed 1.6.0 legacy namespaces (`agent/`, `attachment-access/`, and `k_dual`'s 1.6.0
         // FNV-1a context) plus 1.6.2 shared explicit account `acct-162-team`.
         {
-            let mut sc_cfg = pagesift_store::Config::new(dir.path());
-            sc_cfg.background = false;
-            let store = Store::open(sc_cfg).unwrap();
+            let store = open_store(dir.path()).await;
             let mut cfg = ScraperConfig {
                 store: Some(store.clone()),
                 ..Default::default()
@@ -193,9 +207,7 @@ fn upgrade_matrix_160_161_162_and_dual_namespace_fail_closed() {
 
         // Boot A: including `k_dual` without explicit `account` MUST fail closed!
         {
-            let mut sc_cfg = pagesift_store::Config::new(dir.path());
-            sc_cfg.background = false;
-            let store = Store::open(sc_cfg).unwrap();
+            let store = open_store(dir.path()).await;
             let mut cfg = ScraperConfig {
                 store: Some(store.clone()),
                 ..Default::default()
@@ -222,9 +234,7 @@ fn upgrade_matrix_160_161_162_and_dual_namespace_fail_closed() {
         // Boot B: 1.6.0 (agent/attachment), 1.6.1 (SHA-256), 1.6.2 (shared account), AND
         // `k_dual` explicitly disambiguated via `account` all boot cleanly and preserve data!
         {
-            let mut sc_cfg = pagesift_store::Config::new(dir.path());
-            sc_cfg.background = false;
-            let store = Store::open(sc_cfg).unwrap();
+            let store = open_store(dir.path()).await;
             let mut cfg = ScraperConfig {
                 store: Some(store.clone()),
                 ..Default::default()

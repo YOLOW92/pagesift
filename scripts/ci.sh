@@ -75,7 +75,9 @@ RUSTFLAGS="-D warnings" scripts/build.sh cargo test -p pagesift-cdp --locked --p
 step "gpu consistency"
 # GPU 和 CPU 逐层比较，误差不超过 fp32 累加误差界（设计 G3）。检测到 N 卡才跑；一次只占一个工人，
 # 和上面的 workspace 测试分开跑，失败时一眼看出是数值问题
-if command -v nvidia-smi >/dev/null && nvidia-smi -L 2>/dev/null | grep -q '^GPU '; then
+if [ "${PAGESIFT_GPU:-}" = "off" ] || [ "${CUDA_VISIBLE_DEVICES-unset}" = "" ]; then
+    echo "GPU disabled by env: skipped"
+elif command -v nvidia-smi >/dev/null && nvidia-smi -L 2>/dev/null | grep -q '^GPU '; then
     RUSTFLAGS="-D warnings" scripts/build.sh cargo test -p pagesift-ocr --locked --profile "$test_profile" --test gpu_consistency -- --test-threads=1 --nocapture
 else
     echo "no NVIDIA GPU: skipped"

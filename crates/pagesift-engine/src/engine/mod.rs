@@ -33,6 +33,8 @@ mod asset_modes;
 mod autoschema;
 mod cache;
 mod cpu;
+#[cfg(test)]
+pub(crate) use cpu::GLOBAL_BUDGET_TEST_LOCK;
 pub(crate) use cpu::cpu_task_keyed;
 mod csv_text;
 mod egress_route;

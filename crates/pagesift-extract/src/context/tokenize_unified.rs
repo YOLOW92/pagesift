@@ -158,12 +158,44 @@ pub fn analyze_text(text: &str) -> LexicalFeatures {
 
     // 1. Scan contiguous non-whitespace tokens to preserve code/API symbols, contractions, and anchors.
     for raw_tok in text.split_whitespace() {
-        let trimmed = raw_tok.trim_matches(|c: char| {
-            matches!(
-                c,
-                '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';' | ':' | '"' | '\'' | '`' | '|' | '>'
-            )
-        });
+        let trimmed = raw_tok
+            .trim_matches(|c: char| {
+                matches!(
+                    c,
+                    '(' | ')'
+                        | '['
+                        | ']'
+                        | '{'
+                        | '}'
+                        | ','
+                        | ';'
+                        | ':'
+                        | '"'
+                        | '\''
+                        | '`'
+                        | '|'
+                        | '>'
+                )
+            })
+            .trim_end_matches(['.', '!', '?'])
+            .trim_matches(|c: char| {
+                matches!(
+                    c,
+                    '(' | ')'
+                        | '['
+                        | ']'
+                        | '{'
+                        | '}'
+                        | ','
+                        | ';'
+                        | ':'
+                        | '"'
+                        | '\''
+                        | '`'
+                        | '|'
+                        | '>'
+                )
+            });
         if trimmed.is_empty() {
             continue;
         }
@@ -461,7 +493,7 @@ fn is_code_or_identifier_symbol(tok: &str) -> bool {
         || tok.starts_with("--")
         || tok.contains("::")
         || (tok.contains('-') && tok.bytes().any(|b| b.is_ascii_digit()))
-        || (tok.contains('.') && tok.bytes().any(|b| b.is_ascii_alphabetic()));
+        || is_dotted_identifier_symbol(tok);
     // UTF-8 safe: advance past the first Unicode scalar's exact byte width (never `&tok[1..]`)!
     let first_len = tok.chars().next().map_or(0, char::len_utf8);
     let has_camel = tok.bytes().any(|b| b.is_ascii_lowercase())
@@ -469,6 +501,111 @@ fn is_code_or_identifier_symbol(tok: &str) -> bool {
             .iter()
             .any(u8::is_ascii_uppercase);
     has_sym_punct || has_camel
+}
+
+/// Returns `true` when `tok` starts with a currency symbol or represents a numeric quantity/rate
+/// token (e.g., `$99/yr`, `$99.99/yr`, `12.5ms`, `99.9%`, `100/mo`) rather than a code/entity symbol.
+pub(crate) fn is_currency_or_quantity_token(tok: &str) -> bool {
+    let Some(first) = tok.chars().next() else {
+        return false;
+    };
+    if matches!(first, '$' | '€' | '£' | '¥' | '₩' | '₹' | '₽' | '₿') {
+        return true;
+    }
+    let body = tok
+        .strip_prefix(['+', '-'])
+        .filter(|rest| rest.as_bytes().first().is_some_and(u8::is_ascii_digit))
+        .unwrap_or(tok);
+    let bytes = body.as_bytes();
+    if !bytes.first().is_some_and(u8::is_ascii_digit) {
+        return false;
+    }
+    let mut i = 0usize;
+    let mut saw_dot = false;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
+            i += 1;
+        } else if (bytes[i] == b'.' || bytes[i] == b',')
+            && i + 1 < bytes.len()
+            && bytes[i + 1].is_ascii_digit()
+        {
+            if bytes[i] == b'.' {
+                if saw_dot {
+                    return false;
+                }
+                saw_dot = true;
+            }
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    let rest = &body[i..];
+    if rest.is_empty() || rest.starts_with('%') || rest.starts_with('‰') {
+        return true;
+    }
+    if let Some(after_slash) = rest.strip_prefix('/') {
+        return !after_slash.is_empty()
+            && after_slash.chars().all(|c| c.is_alphabetic() || c == '/');
+    }
+    if rest.contains('/') {
+        return rest
+            .split('/')
+            .all(|part| !part.is_empty() && part.chars().all(char::is_alphabetic));
+    }
+    if rest.chars().all(char::is_alphabetic) {
+        if saw_dot {
+            return true;
+        }
+        let low = rest.to_ascii_lowercase();
+        return is_unit_or_currency_word(&low)
+            || matches!(
+                low.as_str(),
+                "s" | "us"
+                    | "ns"
+                    | "h"
+                    | "hr"
+                    | "hrs"
+                    | "d"
+                    | "wk"
+                    | "mo"
+                    | "yr"
+                    | "yrs"
+                    | "b"
+                    | "k"
+                    | "m"
+                    | "g"
+                    | "t"
+                    | "x"
+                    | "kbps"
+                    | "tps"
+                    | "tok"
+                    | "tib"
+            );
+    }
+    false
+}
+
+fn is_dotted_identifier_symbol(tok: &str) -> bool {
+    if !tok.contains('.')
+        || !tok.bytes().any(|b| b.is_ascii_alphabetic())
+        || is_currency_or_quantity_token(tok)
+    {
+        return false;
+    }
+    let bytes = tok.as_bytes();
+    let is_ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let mut saw_dot = false;
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'.' {
+            saw_dot = true;
+            if i == 0 || i + 1 >= bytes.len() || !is_ident(bytes[i - 1]) || !is_ident(bytes[i + 1])
+            {
+                return false;
+            }
+        }
+    }
+    saw_dot
 }
 
 fn is_contracted_negation(tok: &str) -> bool {
