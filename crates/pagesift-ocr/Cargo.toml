@@ -10,7 +10,7 @@ rust-version.workspace = true
 [dependencies]
 yolowpdf-ocr.workspace = true
 # 适配 PDF 的扫描页接口（pagesift-pdf 本身不依赖模型）
-pagesift-pdf = { version = "1.8.0", path = "../pagesift-pdf" }
+pagesift-pdf = { version = "1.8.1", path = "../pagesift-pdf" }
 
 [dev-dependencies]
 pagesift-gpu = { version = "1.8.0", path = "../pagesift-gpu" }

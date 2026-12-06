@@ -9,7 +9,7 @@ rust-version.workspace = true
 
 [dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
-pagesift-base64 = { version = "1.8.0", path = "../pagesift-base64" }
+pagesift-base64 = { version = "1.8.1", path = "../pagesift-base64" }
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 getrandom = "0.4.3"
 serde = { version = "1.0.229", features = ["derive"] }
