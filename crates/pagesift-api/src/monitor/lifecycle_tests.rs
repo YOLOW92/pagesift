@@ -47,7 +47,7 @@ impl Engine for BarrierEngine {
         Box::pin(async move {
             self.hits.lock().await.push(url.to_owned());
             if self.first_hit.fetch_add(1, Ordering::SeqCst) == 0 {
-                self.first_entered.notify_waiters();
+                self.first_entered.notify_one();
                 self.release_first.notified().await;
             }
             Ok(Document {
@@ -103,7 +103,7 @@ async fn p1_02_delete_during_in_flight_check_stops_subsequent_urls_and_never_res
     assert_eq!(del_st, StatusCode::OK, "{del_body}");
 
     // Unblock URL #1 so the in-flight check finishes / exits.
-    release_first.notify_waiters();
+    release_first.notify_one();
     // Give the background task a brief deterministic yield to unwind.
     tokio::task::yield_now().await;
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -279,7 +279,7 @@ async fn p1_02_delete_before_persist_and_during_persist_never_resurrects_or_noti
                     let e = e2.clone();
                     let r = r2.clone();
                     Box::pin(async move {
-                        e.notify_waiters();
+                        e.notify_one();
                         r.notified().await;
                     })
                 })),
@@ -310,7 +310,7 @@ async fn p1_02_delete_before_persist_and_during_persist_never_resurrects_or_noti
 
         let (del_st, _) = call_as(&api, None, "DELETE", &format!("/v2/monitor/{id}"), None).await;
         assert_eq!(del_st, StatusCode::OK);
-        release.notify_waiters();
+        release.notify_one();
 
         // Concurrent /run after DELETE must return 404.
         let (run_st, _) = call_as(&api, None, "POST", &format!("/v2/monitor/{id}/run"), None).await;
@@ -337,8 +337,19 @@ async fn p1_02_delete_before_persist_and_during_persist_never_resurrects_or_noti
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open_dir(dir.path()).unwrap();
         let (hook_url, webhook_hits) = spawn_webhook_sink().await;
+        struct GateDropGuard(Arc<(StdMutex<bool>, Condvar)>);
+        impl Drop for GateDropGuard {
+            fn drop(&mut self) {
+                let (lock, cv) = &*self.0;
+                if let Ok(mut released) = lock.lock() {
+                    *released = true;
+                    cv.notify_all();
+                }
+            }
+        }
         let entered_persist = Arc::new(Notify::new());
         let gate = Arc::new((StdMutex::new(false), Condvar::new()));
+        let _gate_guard = GateDropGuard(gate.clone());
         let persist_calls = Arc::new(AtomicUsize::new(0));
         let ep2 = entered_persist.clone();
         let g2 = gate.clone();
@@ -354,7 +365,7 @@ async fn p1_02_delete_before_persist_and_during_persist_never_resurrects_or_noti
                 during_persist: Some(Arc::new(move |_id| {
                     // Call #0 is `create()`; block on Call #1 (`run_now` check persist).
                     if pc2.fetch_add(1, Ordering::SeqCst) == 1 {
-                        ep2.notify_waiters();
+                        ep2.notify_one();
                         let (lock, cv) = &*g2;
                         let mut released = lock.lock().unwrap();
                         while !*released {
@@ -538,7 +549,7 @@ async fn p1_02_delete_storage_failure_is_not_200_and_is_retryable_and_isolated_a
         StatusCode::OK,
         "retry DELETE must succeed once storage recovers"
     );
-    release_first.notify_waiters();
+    release_first.notify_one();
     assert!(
         store
             .tasks()
