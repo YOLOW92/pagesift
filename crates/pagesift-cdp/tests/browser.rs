@@ -488,6 +488,10 @@ async fn timeout_releases_the_tab() {
     )
     .await
     .unwrap();
+    // Warm up the lazily launched browser before testing the short 2 s render timeout,
+    // so slow macOS CI VMs do not fail cold browser launch inside the 2 s window.
+    let warm = pool.render(&format!("{base}/spa"), &opts()).await.unwrap();
+    assert_eq!(warm.status, Some(200));
     // wall-clock: the render has a 2 s timeout; 10 s leaves room for a slow machine, and the bug
     // hangs until the test times out
     let start = Instant::now();

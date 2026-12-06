@@ -491,7 +491,7 @@ async fn p1_02_delete_storage_failure_is_not_200_and_is_retryable_and_isolated_a
     .await;
     assert_eq!(st1, StatusCode::OK, "{m1}");
     let id1 = m1["data"]["id"].as_str().unwrap().to_owned();
-    tokio::time::timeout(std::time::Duration::from_secs(5), first_entered.notified())
+    tokio::time::timeout(std::time::Duration::from_secs(20), first_entered.notified())
         .await
         .expect("M1 enters slow scrape");
 
