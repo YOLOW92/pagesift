@@ -14,9 +14,9 @@
 <text x="22" y="211" fill="#c3c2b7" font-size="10.5" font-weight="400" text-anchor="start">Normal (100%) -&gt; Elevated (3/4)</text>
 <text x="22" y="224" fill="#c3c2b7" font-size="10.5" font-weight="400" text-anchor="start">-&gt; High (1/2) -&gt; Critical (1 thread)</text>
 <rect x="12" y="242" width="242" height="54" rx="5" fill="none" stroke="#3a3a37" stroke-width="1.2"/>
-<text x="22" y="260" fill="#f0efec" font-size="11.5" font-weight="600" text-anchor="start">Cgroup &amp; Linux PSI</text>
-<text x="22" y="275" fill="#c3c2b7" font-size="10.5" font-weight="400" text-anchor="start">Reads cgroup v1/v2 limits +</text>
-<text x="22" y="288" fill="#c3c2b7" font-size="10.5" font-weight="400" text-anchor="start">/proc/pressure/memory (some/full)</text>
+<text x="22" y="260" fill="#f0efec" font-size="11.5" font-weight="600" text-anchor="start">Cgroup, Linux PSI &amp; macOS Mach</text>
+<text x="22" y="275" fill="#c3c2b7" font-size="10.5" font-weight="400" text-anchor="start">cgroup v1/v2, PSI, Mach VM +</text>
+<text x="22" y="288" fill="#c3c2b7" font-size="10.5" font-weight="400" text-anchor="start">sysctl RAM &amp; 64 KiB BODY_CAP floor</text>
 <rect x="12" y="306" width="242" height="54" rx="5" fill="none" stroke="#3a3a37" stroke-width="1.2"/>
 <text x="22" y="324" fill="#f0efec" font-size="11.5" font-weight="600" text-anchor="start">RestTracker (BOCPD + Welford)</text>
 <text x="22" y="339" fill="#c3c2b7" font-size="10.5" font-weight="400" text-anchor="start">Dual-scale headroom prediction +</text>

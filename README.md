@@ -76,7 +76,7 @@ pagesift crawl https://docs.rs --limit 500 --out ./data/     # Crawl to disk (ad
 pagesift graph inspect ./data/graph.jsonl                    # Inspect citations, lineage, claims and conflicts
 pagesift sync init --id docs --seed https://example.com      # Initialize and run a persistent Loop sync source
 pagesift context pack --file report.pdf "rate limits"        # Compile a token-budgeted ContextPack with citations
-pagesift resolve check --store ./data/store --source-id docs "Plan Pro costs $99/yr." # Verify & persist conclusion
+pagesift resolve check --store ./data/store --source-id docs --answer "Plan Pro costs $99/yr." # Verify & persist conclusion
 pagesift extract --schema schema.json https://example.com    # Schema JSON with CSS selector relocation
 pagesift doctor                                              # Inspect local browsers, GPU and models
 ```

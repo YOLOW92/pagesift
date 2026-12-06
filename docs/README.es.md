@@ -76,7 +76,7 @@ pagesift crawl https://docs.rs --limit 500 --out ./data/     # Rastrear sitio a 
 pagesift graph inspect ./data/graph.jsonl                    # Inspeccionar citas, linaje, claims y conflictos
 pagesift sync init --id docs --seed https://example.com      # Inicializar y sincronizar fuente persistente Loop
 pagesift context pack --file report.pdf "rate limits"        # Compilar ContextPack acotado en tokens con citas
-pagesift resolve check --store ./data/store --source-id docs "Plan Pro costs $99/yr." # Verificar y persistir conclusión
+pagesift resolve check --store ./data/store --source-id docs --answer "Plan Pro costs $99/yr." # Verificar y persistir conclusión
 pagesift extract --schema schema.json https://example.com    # JSON con esquema y reparación de selectores CSS
 pagesift doctor                                              # Comprobar navegadores locales, GPU y modelos
 ```

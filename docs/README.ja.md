@@ -76,7 +76,7 @@ pagesift crawl https://docs.rs --limit 500 --out ./data/     # サイト全体�
 pagesift graph inspect ./data/graph.jsonl                    # 引用、系統、クレーム、競合を確認
 pagesift sync init --id docs --seed https://example.com      # 永続 Loop ソースを初期化・同期
 pagesift context pack --file report.pdf "rate limits"        # 来歴マニフェスト付き ContextPack を予算内で編成
-pagesift resolve check --store ./data/store --source-id docs "Plan Pro costs $99/yr." # 結論を検証・永続化
+pagesift resolve check --store ./data/store --source-id docs --answer "Plan Pro costs $99/yr." # 結論を検証・永続化
 pagesift extract --schema schema.json https://example.com    # セレクタ自動修復付きスキーマ JSON 抽出
 pagesift doctor                                              # ローカルのブラウザ・GPU・モデル状態を確認
 ```

@@ -76,7 +76,7 @@ pagesift crawl https://docs.rs --limit 500 --out ./data/     # 整站爬取落�
 pagesift graph inspect ./data/graph.jsonl                    # 查看引用、来源谱系、声明与冲突
 pagesift sync init --id docs --seed https://example.com      # 注册并运行持久化 Loop 数据源
 pagesift context pack --file report.pdf "rate limits"        # 编译带引用溯源清单的预算受限 ContextPack
-pagesift resolve check --store ./data/store --source-id docs "Plan Pro costs $99/yr." # 核验并持久化结论
+pagesift resolve check --store ./data/store --source-id docs --answer "Plan Pro costs $99/yr." # 核验并持久化结论
 pagesift extract --schema schema.json https://example.com    # 带选择器漂移自修复的 Schema JSON 抽取
 pagesift doctor                                              # 检查本机浏览器、GPU 与模型环境
 ```
