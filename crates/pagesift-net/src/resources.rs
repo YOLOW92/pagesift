@@ -13,7 +13,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU8, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -77,7 +77,7 @@ impl Default for ExecutionBudget {
         Self {
             max_cpu_threads: default_cpu_threads(),
             memory_cap_bytes: usize::MAX,
-            gpu_vram_cap_bytes: 0,
+            gpu_vram_cap_bytes: default_gpu_vram_cap_bytes(),
             deadline_ms: None,
         }
     }
@@ -155,6 +155,25 @@ pub fn default_cpu_threads() -> usize {
         Some(quota) => avail.min(quota).max(1),
         None => avail.max(1),
     }
+}
+
+fn is_gpu_disabled_env(pagesift_gpu: Option<&str>, cuda_visible_devices: Option<&str>) -> bool {
+    if pagesift_gpu.is_some_and(|v| v.trim().eq_ignore_ascii_case("off")) {
+        return true;
+    }
+    cuda_visible_devices.is_some_and(|v| v.trim().is_empty())
+}
+
+/// 是否被环境变量显式禁用本地 GPU（`PAGESIFT_GPU=off` 或 `CUDA_VISIBLE_DEVICES=""`）。
+pub fn gpu_disabled_by_env() -> bool {
+    let pagesift_gpu = std::env::var("PAGESIFT_GPU").ok();
+    let cuda_visible = std::env::var("CUDA_VISIBLE_DEVICES").ok();
+    is_gpu_disabled_env(pagesift_gpu.as_deref(), cuda_visible.as_deref())
+}
+
+/// 默认 GPU 显存配额上限：被环境变量禁用时返回 `0`，否则返回 `usize::MAX`（不限，由下游驱动与准入约束）。
+pub fn default_gpu_vram_cap_bytes() -> usize {
+    if gpu_disabled_by_env() { 0 } else { usize::MAX }
 }
 
 /// 一次内存读数（字节）。
@@ -240,21 +259,26 @@ static USER_BODY_CAP: AtomicUsize = AtomicUsize::new(0);
 static ACTIVE_MAX_CPU_THREADS: AtomicUsize = AtomicUsize::new(0);
 static ACTIVE_MEMORY_CAP_BYTES: AtomicUsize = AtomicUsize::new(usize::MAX);
 static ACTIVE_GPU_VRAM_CAP_BYTES: AtomicUsize = AtomicUsize::new(0);
+static ACTIVE_GPU_VRAM_EXPLICIT: AtomicBool = AtomicBool::new(false);
 static ACTIVE_DEADLINE_MS: AtomicU64 = AtomicU64::new(u64::MAX);
 static CURRENT_PRESSURE: AtomicU8 = AtomicU8::new(0);
 
 static PRESSURE_HOOKS: Mutex<Vec<fn(MemoryPressure)>> = Mutex::new(Vec::new());
+#[cfg(not(target_os = "macos"))]
 static CGROUP_MEM_PATHS: OnceLock<Vec<(PathBuf, PathBuf)>> = OnceLock::new();
 static CGROUP_CPU_V2_PATHS: OnceLock<Vec<PathBuf>> = OnceLock::new();
 static CGROUP_CPU_V1_PATHS: OnceLock<Vec<(PathBuf, PathBuf)>> = OnceLock::new();
 static LIMITS_CACHE: OnceLock<(Option<u64>, Option<usize>)> = OnceLock::new();
 static PSI_AVAILABLE: OnceLock<bool> = OnceLock::new();
+#[cfg(target_os = "macos")]
+static MACH_HOST_PORT: OnceLock<libc::mach_port_t> = OnceLock::new();
 
 /// 设置进程级全局执行预算（写入原子状态并立即夹紧既有内存预算缓存）。
 pub fn set_execution_budget(budget: ExecutionBudget) {
     ACTIVE_MAX_CPU_THREADS.store(budget.max_cpu_threads.max(1), Ordering::Release);
     ACTIVE_MEMORY_CAP_BYTES.store(budget.memory_cap_bytes, Ordering::Release);
     ACTIVE_GPU_VRAM_CAP_BYTES.store(budget.gpu_vram_cap_bytes, Ordering::Release);
+    ACTIVE_GPU_VRAM_EXPLICIT.store(true, Ordering::Release);
     ACTIVE_DEADLINE_MS.store(budget.deadline_ms.unwrap_or(u64::MAX), Ordering::Release);
     if budget.memory_cap_bytes != usize::MAX {
         let cap64 = budget.memory_cap_bytes as u64;
@@ -273,10 +297,16 @@ pub fn clear_execution_budget() {
     ACTIVE_MAX_CPU_THREADS.store(0, Ordering::Release);
     ACTIVE_MEMORY_CAP_BYTES.store(usize::MAX, Ordering::Release);
     ACTIVE_GPU_VRAM_CAP_BYTES.store(0, Ordering::Release);
+    ACTIVE_GPU_VRAM_EXPLICIT.store(false, Ordering::Release);
     ACTIVE_DEADLINE_MS.store(u64::MAX, Ordering::Release);
     BUDGET.store(u64::MAX, Ordering::Release);
     BODY_CAP.store(usize::MAX, Ordering::Release);
     CURRENT_PRESSURE.store(MemoryPressure::Normal.to_u8(), Ordering::Release);
+}
+
+/// 当前是否通过 [`set_execution_budget`] 显式覆盖了全局执行预算。
+pub fn has_explicit_budget() -> bool {
+    ACTIVE_GPU_VRAM_EXPLICIT.load(Ordering::Acquire)
 }
 
 /// 无锁读取当前生效的全局执行预算。
@@ -288,7 +318,11 @@ pub fn active_budget() -> ExecutionBudget {
         raw_threads
     };
     let memory_cap_bytes = ACTIVE_MEMORY_CAP_BYTES.load(Ordering::Acquire);
-    let gpu_vram_cap_bytes = ACTIVE_GPU_VRAM_CAP_BYTES.load(Ordering::Acquire);
+    let gpu_vram_cap_bytes = if ACTIVE_GPU_VRAM_EXPLICIT.load(Ordering::Acquire) {
+        ACTIVE_GPU_VRAM_CAP_BYTES.load(Ordering::Acquire)
+    } else {
+        default_gpu_vram_cap_bytes()
+    };
     let raw_deadline = ACTIVE_DEADLINE_MS.load(Ordering::Acquire);
     ExecutionBudget {
         max_cpu_threads,
@@ -422,8 +456,73 @@ pub(crate) fn update_pressure(
     }
 }
 
-/// 读当前内存状况；读不到（非 Linux）时为 `None`。
-pub fn read_memory() -> Option<MemorySnapshot> {
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn macos_host_port() -> libc::mach_port_t {
+    *MACH_HOST_PORT.get_or_init(|| {
+        // SAFETY: `mach_host_self()` 无参数且返回当前宿主 Mach 端口发送权；
+        // 用 `OnceLock` 进程级缓存一次，避免每次采样泄漏 Mach 端口引用计数。
+        #[allow(deprecated)]
+        unsafe {
+            libc::mach_host_self()
+        }
+    })
+}
+
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn read_os_memory() -> Option<(u64, u64)> {
+    use std::mem::{MaybeUninit, size_of};
+    use std::ptr;
+
+    let mut mib = [libc::CTL_HW, libc::HW_MEMSIZE];
+    let mut total: u64 = 0;
+    let mut len = size_of::<u64>();
+    // SAFETY: `mib` 为长度 2 的有效数组，`total` 为有效可写 `u64`（长度 `len = size_of::<u64>()`），
+    // `newp = null` 且 `newlen = 0` 表示只读查询 `CTL_HW/HW_MEMSIZE`。
+    let rc = unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            mib.len() as libc::c_uint,
+            ptr::from_mut(&mut total).cast::<libc::c_void>(),
+            &mut len,
+            ptr::null_mut(),
+            0,
+        )
+    };
+    if rc != 0 || len != size_of::<u64>() || total == 0 {
+        return None;
+    }
+
+    // SAFETY: `sysconf(_SC_PAGESIZE)` 为无副作用的 POSIX 只读系统查询。
+    let raw_page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    let page_size = u64::try_from(raw_page).ok().filter(|&p| p > 0)?;
+
+    let mut vm = MaybeUninit::<libc::vm_statistics64>::zeroed();
+    let mut count = libc::HOST_VM_INFO64_COUNT;
+    // SAFETY: `vm` 已零初始化，缓冲区容量精确等于 `HOST_VM_INFO64_COUNT` 个 `integer_t`；
+    // `macos_host_port()` 返回有效宿主 Mach 端口，仅在 `KERN_SUCCESS` 后读取。
+    let kr = unsafe {
+        libc::host_statistics64(
+            macos_host_port(),
+            libc::HOST_VM_INFO64,
+            vm.as_mut_ptr().cast::<libc::integer_t>(),
+            &mut count,
+        )
+    };
+    if kr != libc::KERN_SUCCESS {
+        return None;
+    }
+    // SAFETY: `vm` 先经 `zeroed()` 初始化，且 `host_statistics64` 返回 `KERN_SUCCESS`。
+    let vm = unsafe { vm.assume_init() };
+    // [协议] XNU `vm_statistics64.free_count` 已包含 `speculative_count`，与 `inactive_count` 之和为可用/可回收页
+    let avail_pages = u64::from(vm.free_count).saturating_add(u64::from(vm.inactive_count));
+    let available = avail_pages.saturating_mul(page_size).min(total);
+    Some((total, available))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn read_os_memory() -> Option<(u64, u64)> {
     let meminfo = fs::read_to_string("/proc/meminfo").ok()?;
     let mut total = None;
     let mut available = None;
@@ -448,6 +547,12 @@ pub fn read_memory() -> Option<MemorySnapshot> {
             None => available.min(limit),
         };
     }
+    Some((total, available))
+}
+
+/// 读当前内存状况（Linux 读 `/proc/meminfo` 与 cgroup，macOS 读 `sysctl` 与 Mach VM 统计）；读不到时为 `None`。
+pub fn read_memory() -> Option<MemorySnapshot> {
+    let (mut total, mut available) = read_os_memory()?;
     let rss = process_rss().unwrap_or(0);
     let cap = ACTIVE_MEMORY_CAP_BYTES.load(Ordering::Acquire);
     if cap != usize::MAX {
@@ -462,12 +567,52 @@ pub fn read_memory() -> Option<MemorySnapshot> {
     })
 }
 
-/// 本进程 RSS（`/proc/self/statm` 第二列 × 页大小）。
-pub fn process_rss() -> Option<u64> {
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn read_os_process_rss() -> Option<u64> {
+    use std::mem::{MaybeUninit, size_of};
+
+    let pid = i32::try_from(std::process::id()).ok()?;
+    let mut info = MaybeUninit::<libc::proc_taskinfo>::zeroed();
+    let buf_size = size_of::<libc::proc_taskinfo>() as libc::c_int;
+    // SAFETY: `info` 指向零初始化的 `proc_taskinfo` 缓冲区，字节容量精确等于 `buf_size`；
+    // 仅当返回值等于 `buf_size` 时读取已完整填充的 `pti_resident_size`。
+    let ret = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTASKINFO,
+            0,
+            info.as_mut_ptr().cast::<libc::c_void>(),
+            buf_size,
+        )
+    };
+    if ret == buf_size {
+        // SAFETY: `proc_pidinfo` 返回写入长度等于 `size_of::<proc_taskinfo>()`，结构体已完整初始化。
+        let info = unsafe { info.assume_init() };
+        return Some(info.pti_resident_size);
+    }
+
+    let mut usage = MaybeUninit::<libc::rusage>::zeroed();
+    // SAFETY: `usage` 指向零初始化的 `rusage` 缓冲区，`RUSAGE_SELF` 查询本进程资源统计。
+    if unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) } == 0 {
+        // SAFETY: `getrusage` 返回 0，结构体已由内核填充；macOS 上 `ru_maxrss` 单位为字节。
+        let usage = unsafe { usage.assume_init() };
+        return u64::try_from(usage.ru_maxrss).ok();
+    }
+    None
+}
+
+#[cfg(not(target_os = "macos"))]
+fn read_os_process_rss() -> Option<u64> {
     let statm = fs::read_to_string("/proc/self/statm").ok()?;
     let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
     // [协议] statm 以页为单位；x86-64 与 aarch64 Linux 的基本页是 4 KiB
     Some(pages * 4096)
+}
+
+/// 本进程 RSS（Linux 读 `/proc/self/statm` 第二列 × 页大小；macOS 读 `proc_pidinfo`/`getrusage`）。
+pub fn process_rss() -> Option<u64> {
+    read_os_process_rss()
 }
 
 /// 用一次新读数刷新内存预算、压力等级和 body 上限；`expected_inflight` 是期望的在途页数（全局并发目标）。
@@ -594,6 +739,7 @@ pub fn fd_room(inflight: f64) -> f64 {
     (limit.saturating_sub(open) as f64 / per).max(0.0)
 }
 
+#[cfg(not(target_os = "macos"))]
 fn parse_kb(s: &str) -> Option<u64> {
     s.split_whitespace().next()?.parse().ok()
 }
@@ -605,6 +751,7 @@ fn parse_limit(limits: &str, name: &str) -> Option<u64> {
     rest.parse::<u64>().ok().filter(|v| *v > 0)
 }
 
+#[cfg(any(not(target_os = "macos"), test))]
 fn parse_cgroup_limit(value: &str) -> Option<u64> {
     let value = value.trim();
     if value == "max" {
@@ -615,6 +762,7 @@ fn parse_cgroup_limit(value: &str) -> Option<u64> {
 }
 
 /// 仅在首次调用时扫描并过滤存在的 cgroup 内存上限/用量路径对，避免高频 procfs 系统调用。
+#[cfg(not(target_os = "macos"))]
 fn cached_cgroup_memory_paths() -> &'static [(PathBuf, PathBuf)] {
     CGROUP_MEM_PATHS.get_or_init(|| {
         let mut candidates = Vec::new();
@@ -664,6 +812,7 @@ fn cached_cgroup_memory_paths() -> &'static [(PathBuf, PathBuf)] {
 }
 
 /// 各候选里最紧的有限上限，和对应的当前用量。
+#[cfg(not(target_os = "macos"))]
 fn read_cgroup_memory() -> (Option<u64>, Option<u64>) {
     let mut best: Option<(u64, Option<u64>)> = None;
     for (limit_path, current_path) in cached_cgroup_memory_paths() {
@@ -995,6 +1144,24 @@ mod tests {
         let h = rest_headroom(&m, 100.0, Delta::DEFAULT);
         assert!((h - 18.5).abs() < 0.5, "{h}");
         assert_eq!(rest_headroom(&m, 200.0, Delta::DEFAULT), 0.0);
+    }
+
+    #[test]
+    fn gpu_env_gating_and_default_budget_semantics() {
+        assert!(!is_gpu_disabled_env(None, None));
+        assert!(!is_gpu_disabled_env(Some("auto"), Some("0")));
+        assert!(!is_gpu_disabled_env(Some("cuda:0"), Some("0,1")));
+        assert!(is_gpu_disabled_env(Some("off"), None));
+        assert!(is_gpu_disabled_env(Some(" OFF "), Some("0")));
+        assert!(is_gpu_disabled_env(None, Some("")));
+        assert!(is_gpu_disabled_env(Some("auto"), Some("   ")));
+
+        let cpu = ExecutionBudget::cpu_only(2, 1 << 20, None);
+        assert_eq!(cpu.gpu_vram_cap_bytes, 0);
+        assert_eq!(
+            ExecutionBudget::default().gpu_vram_cap_bytes,
+            default_gpu_vram_cap_bytes()
+        );
     }
 
     #[test]

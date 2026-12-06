@@ -532,7 +532,7 @@ impl Shard {
         wait_for: &dyn Fn(&WorkerId) -> Duration,
     ) {
         let old = std::mem::replace(&mut self.map, map);
-        self.caps = caps;
+        let old_caps = std::mem::replace(&mut self.caps, caps);
         let mut sites: Vec<SiteKey> = self
             .sites
             .keys()
@@ -541,8 +541,50 @@ impl Shard {
             .collect();
         sites.sort_unstable();
         sites.dedup();
-        for (site, from, _) in old.moved(&self.map, sites) {
+        let moved = old.moved(&self.map, sites);
+        let moved_sites: HashSet<SiteKey> = moved
+            .iter()
+            .filter_map(|(site, from, _)| from.is_some().then_some(*site))
+            .collect();
+        let mut old_queued_owners: HashMap<SiteKey, HashSet<WorkerId>> = HashMap::new();
+        if !moved_sites.is_empty() {
+            for ((site, _), q) in &self.sites {
+                if !moved_sites.contains(site) {
+                    continue;
+                }
+                for tid in q {
+                    let Some(e) = self.entries.get(tid) else {
+                        continue;
+                    };
+                    if !matches!(e.st, St::Queued) {
+                        continue;
+                    }
+                    if let Owner::Worker(w) = Self::owner_for(&old, self.local, &old_caps, &e.work)
+                    {
+                        old_queued_owners.entry(*site).or_default().insert(w);
+                    }
+                }
+            }
+        }
+        for (site, from, _) in moved {
             let Some(from) = from else { continue };
+            let had_lease = self.leased.get(&site).is_some_and(|ids| {
+                ids.iter().any(|id| {
+                    matches!(
+                        self.entries.get(id).map(|e| &e.st),
+                        Some(St::Leased {
+                            worker: Some(w),
+                            ..
+                        }) if w == &from
+                    )
+                })
+            });
+            let owned_queued = old_queued_owners
+                .get(&site)
+                .is_some_and(|owners| owners.contains(&from));
+            if !had_lease && !owned_queued {
+                continue;
+            }
             let until = self.resume_at(site, &from, wait_for(&from), now);
             if until > now {
                 let p = self.paused.entry(site).or_insert(0);
@@ -817,10 +859,70 @@ mod tests {
                 ..Default::default()
             },
         );
-        shard.set_map(map2, Arc::new(caps1), 100, &|_| Duration::ZERO);
+        shard.set_map(map2, Arc::new(caps1), 100, &|_| Duration::from_millis(40));
+        assert_eq!(shard.pause_until(SiteKey(42)), None);
         assert_eq!(
             shard.pick(&Owner::Worker(compute), &None, &Resources::default(), 100),
             Some(TaskId(10))
         );
+    }
+
+    #[test]
+    fn genuine_queued_owner_handoff_still_pauses_site() {
+        let edge = WorkerId::new("edge-1");
+        let compute = WorkerId::new("compute-1");
+        let map1 = Arc::new(HostMap::new(1, [(edge.clone(), 1.0)]));
+        let mut caps = HashMap::new();
+        caps.insert(
+            edge.clone(),
+            NodeCapabilities {
+                node_id: "edge-1".into(),
+                total_ram_mb: 768,
+                avail_ram_mb: 512,
+                has_local_browser: false,
+                ..Default::default()
+            },
+        );
+        let mut shard = Shard::new(false, map1, Arc::new(caps.clone()));
+
+        let map2 = Arc::new(HostMap::new(
+            2,
+            [(edge.clone(), 1.0), (compute.clone(), 8.0)],
+        ));
+        // 挑一个无能力 HRW 从 edge 迁往 compute 的站点
+        let site = (1..1000u64)
+            .find(|&s| {
+                shard.map.owner(SiteKey(s)) == Some(&edge)
+                    && map2.owner(SiteKey(s)) == Some(&compute)
+            })
+            .expect("some site moves from edge to compute");
+
+        let light_need = TaskResourceNeed {
+            min_ram_mb: 64,
+            workload_class: WorkloadClass::LightEdge,
+            ..Default::default()
+        };
+        shard.apply(
+            &Record::Submit {
+                id: TaskId(20),
+                task: task(site, light_need),
+                account: None,
+            },
+            0,
+            Duration::ZERO,
+        );
+
+        caps.insert(
+            compute.clone(),
+            NodeCapabilities {
+                node_id: "compute-1".into(),
+                total_ram_mb: 16384,
+                avail_ram_mb: 12288,
+                has_local_browser: true,
+                ..Default::default()
+            },
+        );
+        shard.set_map(map2, Arc::new(caps), 100, &|_| Duration::from_millis(40));
+        assert_eq!(shard.pause_until(SiteKey(site)), Some(140));
     }
 }

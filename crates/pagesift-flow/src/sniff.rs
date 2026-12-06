@@ -62,10 +62,13 @@ fn starts_with_ignore_ascii_case(hay: &[u8], prefix: &[u8]) -> bool {
 #[allow(unsafe_code)]
 mod simd_scan {
     // [协议] x86_64 AVX2 向量宽度 32 字节
+    #[cfg(target_arch = "x86_64")]
     const AVX2_LANES: usize = 32;
     // [协议] x86_64 SSE2 向量宽度 16 字节
+    #[cfg(target_arch = "x86_64")]
     const SSE2_LANES: usize = 16;
     // [协议] SSE2 movemask 有效低 16 位掩码
+    #[cfg(target_arch = "x86_64")]
     const SSE2_MASK_16: u32 = 0xFFFF;
 
     #[inline]

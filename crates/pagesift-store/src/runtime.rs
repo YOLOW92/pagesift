@@ -97,6 +97,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut cfg = Config::new(dir.path());
         cfg.max_bytes = Some(1024);
+        cfg.background = false;
         let store = Store::open(cfg).unwrap();
         let rt = store.runtime_for(Some("acct:rt-gamma"));
         assert_eq!(rt.tenant(), Some("acct:rt-gamma"));
@@ -221,7 +222,9 @@ mod tests {
         assert!(found.contains("acct:rt-gamma"));
 
         drop(store);
-        let reopened = Store::open(Config::new(dir.path())).unwrap();
+        let mut reopen_cfg = Config::new(dir.path());
+        reopen_cfg.background = false;
+        let reopened = Store::open(reopen_cfg).unwrap();
         let rt2 = reopened.runtime_for(Some("acct:rt-gamma"));
         let stored_blob = rt2.get_raw("wtsk", &["t1"]).unwrap().unwrap();
         assert_eq!(decode_zstd_payload(&stored_blob).unwrap(), raw);

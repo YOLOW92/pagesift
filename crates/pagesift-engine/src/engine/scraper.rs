@@ -108,7 +108,9 @@ impl Scraper {
             browser_allow,
             learner: crate::learn::HostLearner::default(),
             planner: super::planner::RenderPlanner::default(),
-            render_stats: super::render_stats::RenderStats::new(),
+            render_stats: super::render_stats::RenderStats::with_cpu_capacity(
+                pagesift_net::resources::default_cpu_threads(),
+            ),
             pages: std::sync::OnceLock::new(),
             sessions,
             sync_locks: std::sync::Mutex::new(std::collections::HashMap::new()),

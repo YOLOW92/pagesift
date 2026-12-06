@@ -6,7 +6,7 @@ use std::sync::Arc;
 use anyhow::{Result, anyhow};
 use pagesift_ocr::device::{Device, ModelChoice, Quality, select_models};
 use pagesift_ocr::models::Model;
-use pagesift_ocr::pdf::{Fetch, PdfOcr, PdfOcrConfig};
+use pagesift_ocr::pdf::{Fetch, OcrBudget, PdfOcr, PdfOcrConfig};
 use serde::Deserialize;
 
 use super::Config;
@@ -209,14 +209,39 @@ impl Config {
             let (root, fetcher) = (root.clone(), fetcher.clone());
             Arc::new(move |m: &Model| crate::models::fetch_blocking(&fetcher, &root, m))
         };
-        Ok(Some(Arc::new(PdfOcr::new(PdfOcrConfig {
-            root,
-            quality: self.ocr.quality.into(),
-            device,
-            gpu_required,
-            formulas: self.ocr.formulas,
-            fetch: Some(fetch),
-            background_download: self.ocr.background_download,
-        }))))
+        let active = pagesift_net::resources::active_budget();
+        let explicit_budget = pagesift_net::resources::has_explicit_budget();
+        let gpu_mode = self.gpu_mode()?;
+        let pagesift_gpu_off = pagesift_gpu::disabled_by_env().is_some();
+        let gpu_vram_cap_bytes = if matches!(device, Device::Cpu)
+            || (explicit_budget && active.gpu_vram_cap_bytes == 0)
+        {
+            0
+        } else if pagesift_gpu_off {
+            // 保留 `PAGESIFT_GPU=off` 由 `pagesift-gpu::disabled_by_env()` 在不加载驱动前提下退回并报告 `gpu_fallback`
+            usize::MAX
+        } else if matches!(gpu_mode, GpuMode::Off) {
+            0
+        } else {
+            active.gpu_vram_cap_bytes
+        };
+        let ocr_budget = OcrBudget {
+            max_cpu_threads: active.max_cpu_threads,
+            memory_cap_bytes: active.memory_cap_bytes,
+            gpu_vram_cap_bytes,
+            deadline_ms: active.deadline_ms,
+        };
+        Ok(Some(Arc::new(PdfOcr::new_with_budget(
+            PdfOcrConfig {
+                root,
+                quality: self.ocr.quality.into(),
+                device,
+                gpu_required,
+                formulas: self.ocr.formulas,
+                fetch: Some(fetch),
+                background_download: self.ocr.background_download,
+            },
+            ocr_budget,
+        ))))
     }
 }

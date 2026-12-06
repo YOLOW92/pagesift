@@ -87,6 +87,7 @@ impl Scraper {
             .acquire_stage(pagesift_net::NetworkStage::Parse)
             .await;
         let budget = pagesift_net::resources::active_budget();
+        let explicit_budget = pagesift_net::resources::has_explicit_budget();
         let pressure = pagesift_net::resources::memory_pressure();
         let (gpu_permit, compute_permit, effective_gpu_cap) = if ocr.is_some() {
             if budget.gpu_vram_cap_bytes == 0 {
@@ -112,6 +113,14 @@ impl Scraper {
         } else {
             (None, None, 0usize)
         };
+        let forbid_gpu = effective_gpu_cap == 0 && explicit_budget;
+        let pdf_gpu_cap = if forbid_gpu {
+            0
+        } else if effective_gpu_cap > 0 {
+            effective_gpu_cap
+        } else {
+            usize::MAX
+        };
         let t = Instant::now();
         let page_limit = parser.max_pages;
         // `exportImages`：识别全部图片、Markdown 按阅读顺序引用 `images/<id>`、按原编码导出
@@ -128,7 +137,7 @@ impl Scraper {
                     budget.effective_cpu_threads(pressure)
                 },
                 memory_cap_bytes: budget.memory_cap_bytes,
-                gpu_vram_cap_bytes: effective_gpu_cap,
+                gpu_vram_cap_bytes: pdf_gpu_cap,
                 deadline_ms: effective_deadline_ms(deadline, budget.deadline_ms),
             };
             let popts = pagesift_pdf::Options {

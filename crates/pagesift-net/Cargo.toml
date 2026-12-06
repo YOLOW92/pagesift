@@ -35,6 +35,9 @@ tokio = { version = "1", features = ["net", "time", "rt", "sync", "macros", "io-
 url = "2.5.8"
 zeroize = "1.8"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2.191"
+
 [dev-dependencies]
 pagesift-testkit = { path = "../pagesift-testkit" }
 tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "time", "sync", "test-util"] }

@@ -31,7 +31,9 @@ configs:
 volumes:
   pagesift_gateway_data:
   pagesift_standby_data:
-  pagesift_worker_data:
+  pagesift_worker_compute_data:
+  pagesift_worker_edge_data:
+  pagesift_worker_gpu_data:
 
 services:
   gateway:
@@ -164,7 +166,7 @@ services:
       - source: pagesift_worker_compute_toml
         target: /etc/pagesift/pagesift.toml
     volumes:
-      - pagesift_worker_data:/data
+      - pagesift_worker_compute_data:/data
     networks:
       - pagesift-mesh
     healthcheck:
@@ -210,7 +212,7 @@ services:
       - source: pagesift_worker_edge_toml
         target: /etc/pagesift/pagesift.toml
     volumes:
-      - pagesift_worker_data:/data
+      - pagesift_worker_edge_data:/data
     networks:
       - pagesift-mesh
     healthcheck:
@@ -254,7 +256,7 @@ services:
       - source: pagesift_worker_gpu_toml
         target: /etc/pagesift/pagesift.toml
     volumes:
-      - pagesift_worker_data:/data
+      - pagesift_worker_gpu_data:/data
     networks:
       - pagesift-mesh
     healthcheck:

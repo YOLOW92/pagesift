@@ -28,6 +28,7 @@ impl Scraper {
             .acquire_stage(pagesift_net::NetworkStage::Parse)
             .await;
         let budget = pagesift_net::resources::active_budget();
+        let explicit_budget = pagesift_net::resources::has_explicit_budget();
         let pressure = pagesift_net::resources::memory_pressure();
         let (gpu_permit, compute_permit, effective_gpu_cap) = if budget.gpu_vram_cap_bytes == 0 {
             let compute = self
@@ -49,6 +50,7 @@ impl Scraper {
                 .await;
             (None, Some(compute), 0usize)
         };
+        let forbid_gpu = effective_gpu_cap == 0 && explicit_budget;
         let t = Instant::now();
         let engine = ocr.clone();
         let result = cpu_task(move || {
@@ -56,8 +58,7 @@ impl Scraper {
             let _compute_permit = compute_permit;
             let eff_deadline = pdf::clamp_deadline(deadline, budget.deadline_ms);
             let deadline_ms = pdf::effective_deadline_ms(deadline, budget.deadline_ms);
-            let budgeted_ocr =
-                pagesift_pdf::BudgetedOcr::new(ocr, eff_deadline, effective_gpu_cap == 0);
+            let budgeted_ocr = pagesift_pdf::BudgetedOcr::new(ocr, eff_deadline, forbid_gpu);
             use pagesift_pdf::PageOcr as _;
             budgeted_ocr.prepare(eff_deadline)?;
             let pdf_budget = pagesift_pdf::PdfBudget {

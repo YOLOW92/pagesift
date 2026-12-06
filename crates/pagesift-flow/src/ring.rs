@@ -2,7 +2,8 @@
 //!
 //! 所有 `unsafe` 操作（类型擦除内联闭包的就地构造/调用/析构与环形缓冲单槽位原子交接）均严格封装在本模块内。
 
-use std::cell::UnsafeCell;
+use std::cell::{Cell, UnsafeCell};
+use std::marker::PhantomData;
 use std::mem::{ManuallyDrop, MaybeUninit, align_of, size_of};
 use std::ptr;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -15,18 +16,37 @@ const INLINE_ALIGN: usize = 16;
 const INLINE_JOB_SIZE: usize = 128;
 
 /// 固定 128 字节任务槽位：小闭包直接内联存储（零堆分配），超大闭包自动退回单次 `Box`。
+///
+/// 并发契约：`InlineJob` 仅实现 `Send` 而不实现 `Sync`（`!Sync`）。
+/// [`InlineJob::new`] 仅约束闭包满足 `FnOnce() + Send + 'static`（允许捕获 `Cell`/`RefCell` 等 `!Sync` 状态），
+/// 因此必须禁止通过 `&InlineJob` 在多线程间共享引用，由 `_not_sync` 零尺寸标记与下方静态断言共同保证。
 #[repr(C, align(16))]
 pub(crate) struct InlineJob {
     storage: [MaybeUninit<u8>; INLINE_BYTES],
     call_fn: unsafe fn(*mut u8),
     drop_fn: unsafe fn(*mut u8),
+    _not_sync: PhantomData<Cell<()>>,
 }
 
 const _: () = assert!(size_of::<InlineJob>() == INLINE_JOB_SIZE);
 
 // SAFETY: InlineJob::new 仅接收满足 `Send + 'static` 的闭包，无论内联还是 Box 持有，跨线程转移所有权均安全。
+// 刻意不实现 `Sync`（由 `_not_sync: PhantomData<Cell<()>>` 阻断自动派生）。
 #[allow(unsafe_code)]
 unsafe impl Send for InlineJob {}
+
+// 编译期静态断言：`InlineJob` 必须为 `Send` 且必须为 `!Sync`。
+const _: () = {
+    const fn assert_send<T: Send>() {}
+    assert_send::<InlineJob>();
+
+    trait AmbiguousIfSync<A> {
+        const IS_NOT_SYNC: () = ();
+    }
+    impl<T: ?Sized> AmbiguousIfSync<()> for T {}
+    impl<T: ?Sized + Sync> AmbiguousIfSync<[u8; 0]> for T {}
+    <InlineJob as AmbiguousIfSync<_>>::IS_NOT_SYNC
+};
 
 impl InlineJob {
     #[inline]
@@ -44,6 +64,7 @@ impl InlineJob {
             } else {
                 drop_boxed::<F>
             },
+            _not_sync: PhantomData,
         };
         if inline {
             // SAFETY: storage 对齐 16 >= align_of::<F>() 且长度 112 >= size_of::<F>()；

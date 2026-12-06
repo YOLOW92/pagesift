@@ -417,8 +417,11 @@ pub fn admits(caps: &NodeCapabilities, need: &TaskResourceNeed) -> bool {
     {
         return false;
     }
-    // 2. 可用内存安全余量：min_ram_mb 不得超过 avail_ram_mb 的 70%
+    // 2. 可用内存安全余量（仅在内存信息已知时生效；未知 `(0, 0)` 放行，已知耗尽 `total > 0 && avail == 0` 严格拒收）：
+    //    min_ram_mb 不得超过 avail_ram_mb 的 70%
+    let ram_known = caps.total_ram_mb > 0 || caps.avail_ram_mb > 0;
     if need.min_ram_mb > 0
+        && ram_known
         && (caps.avail_ram_mb == 0
             || need.min_ram_mb.saturating_mul(RAM_HEADROOM_DEN)
                 > caps.avail_ram_mb.saturating_mul(RAM_HEADROOM_NUM))
@@ -736,6 +739,61 @@ mod tests {
         assert!(
             score_worker(&fast_edge, &light, 2.0, 12) > score_worker(&slow_edge, &light, 2.0, 250)
         );
+    }
+
+    #[test]
+    fn unknown_ram_admits_while_known_exhausted_ram_rejects() {
+        let unknown_ram = NodeCapabilities {
+            node_id: "unknown-ram".into(),
+            total_ram_mb: 0,
+            avail_ram_mb: 0,
+            has_local_browser: false,
+            ..Default::default()
+        };
+        let exhausted_ram = NodeCapabilities {
+            node_id: "exhausted-ram".into(),
+            total_ram_mb: 8192,
+            avail_ram_mb: 0,
+            has_local_browser: true,
+            ..Default::default()
+        };
+        let avail_only = NodeCapabilities {
+            node_id: "avail-only".into(),
+            total_ram_mb: 0,
+            avail_ram_mb: 100,
+            ..Default::default()
+        };
+
+        let cpu_task = TaskResourceNeed {
+            min_ram_mb: 256,
+            workload_class: WorkloadClass::CpuParse,
+            ..Default::default()
+        };
+        assert!(admits(&unknown_ram, &cpu_task));
+        assert!(!admits(&exhausted_ram, &cpu_task));
+
+        // 内存未知节点仍须严格遵守浏览器与 GPU 门禁
+        let browser_task = TaskResourceNeed {
+            min_ram_mb: 256,
+            requires_browser: true,
+            workload_class: WorkloadClass::BrowserRender,
+            ..Default::default()
+        };
+        assert!(!admits(&unknown_ram, &browser_task));
+
+        // 仅 avail_ram_mb > 0 时按 70% 余量判定
+        let fits_70 = TaskResourceNeed {
+            min_ram_mb: 70,
+            workload_class: WorkloadClass::LightEdge,
+            ..Default::default()
+        };
+        let over_70 = TaskResourceNeed {
+            min_ram_mb: 71,
+            workload_class: WorkloadClass::LightEdge,
+            ..Default::default()
+        };
+        assert!(admits(&avail_only, &fits_70));
+        assert!(!admits(&avail_only, &over_70));
     }
 
     #[test]

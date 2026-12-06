@@ -25,11 +25,27 @@ if [ "$ALIVE" -ne 1 ]; then
     exit 1
 fi
 
+ROLE=""
 case " $CMDLINE " in
-    *" --role worker "*)
+    *" --role worker "*|*" --role=worker "*)
+        ROLE="worker"
+        ;;
+    *" --role standby "*|*" --role=standby "*)
+        ROLE="standby"
+        ;;
+    *" --role "*|*" --role="*)
+        ROLE="other"
+        ;;
+    *)
+        ROLE="${PAGESIFT_ROLE:-}"
+        ;;
+esac
+
+case "$ROLE" in
+    worker)
         exit 0
         ;;
-    *" --role standby "*)
+    standby)
         if curl -fsS --max-time 2 "http://127.0.0.1:${PORT}/healthz" >/dev/null 2>&1; then
             exit 0
         fi

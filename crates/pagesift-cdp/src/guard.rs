@@ -248,14 +248,18 @@ pub(crate) fn is_hard_blocked_remote_ip(ip: IpAddr) -> bool {
             if v6.is_unspecified() || v6.is_multicast() {
                 return true;
             }
+            let segs = v6.segments();
             // [协议] RFC 4291 §2.5.6：fe80::/10 链路本地单播前缀（前 10 位为 1111_1110_10）
-            if (v6.segments()[0] & 0xffc0) == 0xfe80 {
+            if (segs[0] & 0xffc0) == 0xfe80 {
+                return true;
+            }
+            // [协议] RFC 8215：64:ff9b:1::/48 本地 NAT64 翻译前缀（可映射任意本地/云元数据 IPv4 地址）
+            if segs[..3] == [0x64, 0xff9b, 1] {
                 return true;
             }
             if let Some(v4) = v6.to_ipv4_mapped().or_else(|| embedded_v4(v6)) {
                 return v4_blocked(v4);
             }
-            let segs = v6.segments();
             // [协议] RFC 4291 §2.5.5.1：已废弃的 IPv4 兼容 IPv6 前缀 ::/96（前 6 段全 0，排除 ::1 与 ::）
             if !v6.is_loopback() && !v6.is_unspecified() && segs[..6] == [0; 6] {
                 // [协议] 将 ::/96 末两段 16 位组合为 32 位 IPv4 地址
@@ -291,6 +295,8 @@ const NON_PUBLIC_V4: &[([u8; 4], u8)] = &[
 const NON_PUBLIC_V6: &[([u16; 8], u8)] = &[
     // 含 `::`、`::1` 和已废弃的 IPv4 兼容地址
     ([0, 0, 0, 0, 0, 0, 0, 0], 96),
+    // [协议] RFC 8215：本地 NAT64 翻译前缀 64:ff9b:1::/48（非公网路由）
+    ([0x64, 0xff9b, 1, 0, 0, 0, 0, 0], 48),
     ([0x0100, 0, 0, 0, 0, 0, 0, 0], 64),
     ([0x2001, 0x0db8, 0, 0, 0, 0, 0, 0], 32),
     ([0xfc00, 0, 0, 0, 0, 0, 0, 0], 7),
@@ -518,6 +524,8 @@ mod tests {
             "::ffff:127.0.0.1",
             "::ffff:10.1.2.3",
             "64:ff9b::a00:1",
+            "64:ff9b:1::1",
+            "64:ff9b:1::808:808",
             "2002:c0a8:0101::1",
             "2001:db8::1",
         ] {
@@ -562,6 +570,8 @@ mod tests {
             "::ffff:10.1.2.3",
             "64:ff9b::a00:1",
             "64:ff9b::a9fe:a9fe",
+            "64:ff9b:1::808:808",
+            "64:ff9b:1::a9fe:a9fe",
             "2002:c0a8:0101::1",
             "2002:7f00:1::",
         ] {
@@ -584,6 +594,7 @@ mod tests {
         for want in [
             "0:0:0:0:0:ffff:7f00:0/104",
             "64:ff9b:0:0:0:0:7f00:0/104",
+            "64:ff9b:1:0:0:0:0:0/48",
             "2002:7f00:0:0:0:0:0:0/24",
         ] {
             assert!(raw.iter().any(|c| c == want), "missing {want}");
@@ -715,6 +726,8 @@ mod tests {
             "fe80::1",
             "::ffff:169.254.169.254",
             "64:ff9b::169.254.169.254",
+            "64:ff9b:1::1",
+            "64:ff9b:1::169.254.169.254",
             "2002:a9fe:a9fe::1",
             "::a9fe:a9fe",
             "::169.254.169.254",

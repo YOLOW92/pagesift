@@ -11,7 +11,7 @@ rust-version.workspace = true
 yolowpdf-gpu.workspace = true
 
 [dev-dependencies]
-pagesift-infer = { version = "1.8.0", path = "../pagesift-infer" }
+pagesift-infer = { path = "../pagesift-infer" }
 
 [[test]]
 name = "it"

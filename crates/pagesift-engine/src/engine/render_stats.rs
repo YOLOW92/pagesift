@@ -204,11 +204,11 @@ impl RenderStats {
         }
     }
 
+    #[cfg(test)]
     pub fn new() -> Self {
         Self::default()
     }
 
-    #[allow(dead_code)]
     pub fn with_cpu_capacity(cpus: usize) -> Self {
         Self::with_admission(Admission::with_cpu_capacity(1, cpus))
     }

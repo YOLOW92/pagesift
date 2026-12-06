@@ -6,8 +6,10 @@
 use super::is_cjk;
 
 // [推导] AVX2 256 位向量宽度 32 字节
+#[cfg(target_arch = "x86_64")]
 const AVX2_LANES: usize = 32;
 // [推导] SSE2 128 位向量宽度 16 字节
+#[cfg(target_arch = "x86_64")]
 const SSE2_LANES: usize = 16;
 // [推导] 64 位寄存器 SWAR 宽度 8 字节
 const SWAR_LANES: usize = 8;
@@ -15,10 +17,13 @@ const SWAR_LANES: usize = 8;
 const TOKEN_EST_DIV: usize = 6;
 const MIN_TOKEN_CAP: usize = 16; // [策略] token Vec 最小预分配容量
 // [协议] ASCII 空白下界前驱 0x08（0x09 '\t' ..= 0x0D '\r'）
+#[cfg(target_arch = "x86_64")]
 const ASCII_WS_BELOW: i8 = 0x08;
 // [协议] ASCII 空白上界后继 0x0E（0x09 '\t' ..= 0x0D '\r'）
+#[cfg(target_arch = "x86_64")]
 const ASCII_WS_ABOVE: i8 = 0x0E;
 // [协议] ASCII 空格字节 0x20
+#[cfg(target_arch = "x86_64")]
 const ASCII_SPACE: u8 = 0x20;
 // [协议] ASCII/UTF-8 最高位掩码 0x80（每字节）
 const ASCII_HIGH_BYTE: u8 = 0x80;
@@ -33,6 +38,7 @@ const SWAR_ADD_GE_0E: u64 = 0x7272_7272_7272_7272;
 // [协议] SWAR 每字节 ASCII 空格 0x20
 const SWAR_SPACE: u64 = 0x2020_2020_2020_2020;
 // [协议] SSE2 16 字节全 1 掩码提取低 16 位
+#[cfg(target_arch = "x86_64")]
 const SSE2_MASK_16: u32 = 0xFFFF;
 // [协议] 单字节位宽 8
 const BITS_PER_BYTE: usize = 8;
@@ -81,6 +87,7 @@ fn swar_ws_and_high(word: u64) -> (u64, u64) {
     (in_09_0d | eq_20, hi)
 }
 
+#[cfg(target_arch = "x86_64")]
 #[inline(always)]
 fn process_ascii_mask(
     base_pos: usize,

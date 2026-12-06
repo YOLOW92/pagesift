@@ -3,8 +3,10 @@
 //! 本模块仅向 `pagesift-net` 内部提供 100% safe 函数签名，所有 `unsafe` 均被隔离在本文件内并附带明确不变量。
 
 // [协议] x86_64 AVX2 向量宽度 32 字节
+#[cfg(target_arch = "x86_64")]
 const AVX2_LANES: usize = 32;
 // [协议] x86_64 SSE2 向量宽度 16 字节
+#[cfg(target_arch = "x86_64")]
 const SSE2_LANES: usize = 16;
 // [协议] ASCII 最高位掩码 0x80（单字节与 8 字节 SWAR）
 const ASCII_HIGH_BYTE: u8 = 0x80;
@@ -13,18 +15,25 @@ const ASCII_HIGH_SWAR: u64 = 0x8080_8080_8080_8080;
 // [协议] SWAR 单次步长 8 字节
 const SWAR_LANES: usize = 8;
 // [协议] 32B 掩码中偶数字节位（0, 2, ..., 30）
+#[cfg(target_arch = "x86_64")]
 const EVEN_MASK_32: u32 = 0x5555_5555;
 // [协议] 32B 掩码中奇数字节位（1, 3, ..., 31）
+#[cfg(target_arch = "x86_64")]
 const ODD_MASK_32: u32 = 0xAAAA_AAAA;
 // [协议] 32B 掩码中每 4 字节组的首字节位（0, 4, ..., 28）
+#[cfg(target_arch = "x86_64")]
 const QUAD_MASK_32: u32 = 0x1111_1111;
 // [协议] 16B 掩码中偶数字节位
+#[cfg(target_arch = "x86_64")]
 const EVEN_MASK_16: u32 = 0x5555;
 // [协议] 16B 掩码中奇数字节位
+#[cfg(target_arch = "x86_64")]
 const ODD_MASK_16: u32 = 0xAAAA;
 // [协议] 16B 掩码中每 4 字节组的首字节位
+#[cfg(target_arch = "x86_64")]
 const QUAD_MASK_16: u32 = 0x1111;
 // [协议] 16B movemask 有效低 16 位掩码
+#[cfg(target_arch = "x86_64")]
 const SSE2_MASK_16: u32 = 0xFFFF;
 // [推导] 4 字节组（UTF-32）步长
 const UTF32_STRIDE: usize = 4;

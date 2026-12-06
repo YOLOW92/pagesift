@@ -68,6 +68,7 @@ fn resolve_store_commits_revisions_indexes_cycles_tenant_isolation_and_gc_immuni
     let dir = tempfile::tempdir().unwrap();
     let mut cfg = Config::new(dir.path());
     cfg.max_bytes = Some(1024);
+    cfg.background = false;
     let store = Store::open(cfg).unwrap();
 
     let rs_a = store.resolve_for(Some("acct:tenant-a"));

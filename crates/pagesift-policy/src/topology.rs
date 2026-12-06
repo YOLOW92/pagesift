@@ -381,44 +381,7 @@ fn read_usize(path: impl AsRef<Path>) -> Option<usize> {
 }
 
 fn read_cpu_quota_cores() -> Option<usize> {
-    if let Ok(cpu_max) = fs::read_to_string("/sys/fs/cgroup/cpu.max") {
-        return parse_cpu_max(&cpu_max);
-    }
-
-    let quota = [
-        "/sys/fs/cgroup/cpu/cpu.cfs_quota_us",
-        "/sys/fs/cgroup/cpu.cfs_quota_us",
-    ]
-    .into_iter()
-    .find_map(|path| fs::read_to_string(path).ok())?
-    .trim()
-    .parse::<i64>()
-    .ok()?;
-    if quota < 0 {
-        return None;
-    }
-    let period = [
-        "/sys/fs/cgroup/cpu/cpu.cfs_period_us",
-        "/sys/fs/cgroup/cpu.cfs_period_us",
-    ]
-    .into_iter()
-    .find_map(|path| fs::read_to_string(path).ok())?
-    .trim()
-    .parse::<u64>()
-    .ok()?
-    .max(1);
-    Some((quota as u64).div_ceil(period).max(1) as usize)
-}
-
-fn parse_cpu_max(value: &str) -> Option<usize> {
-    let mut fields = value.split_whitespace();
-    let quota = fields.next()?;
-    if quota == "max" {
-        return None;
-    }
-    let quota = quota.parse::<u64>().ok()?;
-    let period = fields.next()?.parse::<u64>().ok()?.max(1);
-    Some(quota.div_ceil(period).max(1) as usize)
+    pagesift_net::resources::cgroup_cpu_quota_cores()
 }
 
 fn parse_cpu_list(value: &str) -> Option<Vec<usize>> {
@@ -448,8 +411,10 @@ mod tests {
             parse_cpu_list("0-2,8,10-11"),
             Some(vec![0, 1, 2, 8, 10, 11])
         );
-        assert_eq!(parse_cpu_max("250000 100000"), Some(3));
-        assert_eq!(parse_cpu_max("max 100000"), None);
+        assert_eq!(
+            read_cpu_quota_cores(),
+            pagesift_net::resources::cgroup_cpu_quota_cores()
+        );
     }
 
     #[test]
