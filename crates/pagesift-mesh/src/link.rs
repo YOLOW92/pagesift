@@ -42,6 +42,8 @@ pub enum NodeAvailability {
 #[serde(rename_all = "camelCase")]
 pub struct NodeDescriptor {
     pub node_id: String,
+    #[serde(default)]
+    pub endpoint_url: Option<String>,
     pub domains: BTreeSet<String>,
     pub freshness_ms: u64,
     pub acl_tenants: BTreeSet<String>,
@@ -55,6 +57,12 @@ pub struct NodeDescriptor {
 impl NodeDescriptor {
     pub fn permits_tenant(&self, tenant_id: &str) -> bool {
         self.acl_tenants.contains("*") || self.acl_tenants.contains(tenant_id)
+    }
+
+    pub fn with_endpoint_url(mut self, endpoint_url: impl Into<String>) -> Self {
+        let trimmed = endpoint_url.into().trim().to_owned();
+        self.endpoint_url = (!trimmed.is_empty()).then_some(trimmed);
+        self
     }
 }
 

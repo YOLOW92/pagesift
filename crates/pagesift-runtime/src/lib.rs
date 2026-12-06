@@ -31,7 +31,7 @@ use pagesift_mesh::MeshProvider;
 use pagesift_store::Store;
 use serde_json::Value;
 
-use crate::compile::{DynamicCompiler, PartialRecompileResult, PlanStep, TaskPlan};
+use crate::compile::{DynamicCompiler, PartialRecompileResult, PlanStep, PlanStepKind, TaskPlan};
 use crate::compose::{CompositePlan, CompositeTaskSpec, compose_and_persist};
 use crate::learn::PlanExperienceTable;
 use crate::live::{
@@ -103,8 +103,22 @@ pub struct StepExecutionOutput {
     pub detail: Option<String>,
 }
 
-/// Optional step execution backend for Loop/Context/Model operators.
+/// Optional step execution backend for Loop/Context/Resolve/Model operators.
 pub trait StepExecutor: Send + Sync {
+    /// Returns whether this executor handles the given step kind.
+    ///
+    /// By default, delegates `LoopSync`, `ContextSearchPack`, `ResolveCheck`, and `ModelAssist`
+    /// while preserving [`RuntimeService`]'s built-in `MeshQuery` and `ComputeCalc` execution.
+    fn handles_kind(&self, kind: &PlanStepKind) -> bool {
+        matches!(
+            kind,
+            PlanStepKind::LoopSync { .. }
+                | PlanStepKind::ContextSearchPack { .. }
+                | PlanStepKind::ResolveCheck { .. }
+                | PlanStepKind::ModelAssist { .. }
+        )
+    }
+
     fn execute_step<'a>(
         &'a self,
         input: StepExecutionInput<'a>,
@@ -281,6 +295,94 @@ impl RuntimeService {
         load_plan_bundle(&rt, task_id)
     }
 
+    /// Resume pending/executing/interrupted tasks strictly within a single `tenant_id`,
+    /// optionally scoped to a single `task_id`. Never touches or discloses tasks belonging to
+    /// any other tenant.
+    pub async fn resume_tenant_tasks(
+        &self,
+        tenant_id: &str,
+        task_id: Option<&str>,
+    ) -> Result<ResumeReport, RuntimeError> {
+        let tenant = tenant_id.trim();
+        if tenant.is_empty() {
+            return Err(RuntimeError::InvalidInput(
+                "tenant_id must not be empty".to_owned(),
+            ));
+        }
+        let target_tid = task_id.map(str::trim).filter(|s| !s.is_empty());
+        let mut report = ResumeReport::default();
+        self.resume_for_scope(Some(tenant), target_tid, &mut report)
+            .await?;
+        Ok(report)
+    }
+
+    async fn resume_for_scope(
+        &self,
+        tenant: Option<&str>,
+        target_task_id: Option<&str>,
+        report: &mut ResumeReport,
+    ) -> Result<(), RuntimeError> {
+        let entries = {
+            let rt = self.store.runtime_for(tenant);
+            list_task_indices(&rt)?
+        };
+        if let Some(tid) = target_task_id
+            && !entries.iter().any(|e| e.task_id == tid)
+        {
+            return Err(RuntimeError::NotFound(format!("task '{tid}' not found")));
+        }
+        for entry in entries {
+            if let Some(tid) = target_task_id
+                && entry.task_id != tid
+            {
+                continue;
+            }
+            if entry.phase == ExecutionPhase::Cancelled {
+                report.skipped_cancelled_ids.push(entry.task_id);
+                continue;
+            }
+            if !entry.phase.is_resumable_on_restart() {
+                report.skipped_paused_or_finished_ids.push(entry.task_id);
+                continue;
+            }
+            let claim = {
+                let rt = self.store.runtime_for(tenant);
+                claim_for_resume(&rt, &entry.task_id, Self::now_ms())?
+            };
+            match claim {
+                ResumeClaim::Claimed {
+                    contract,
+                    bundle,
+                    state,
+                    token,
+                } => {
+                    let _res = self
+                        .execute_plan_from_state(
+                            &contract,
+                            &bundle.plan,
+                            &bundle.completed_snapshots,
+                            *state,
+                            token,
+                        )
+                        .await?;
+                    report.resumed_task_ids.push(entry.task_id);
+                }
+                ResumeClaim::NeedsReviewUncertain {
+                    task_id,
+                    uncertain_keys,
+                } => {
+                    report
+                        .review_required_uncertain_effects
+                        .push((task_id, uncertain_keys));
+                }
+                ResumeClaim::Skipped => {
+                    report.skipped_paused_or_finished_ids.push(entry.task_id);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Trigger partial recompile on a persisted task while preserving valid completed snapshots.
     pub fn partial_recompile_task(
         &self,
@@ -391,54 +493,8 @@ impl RuntimeEngine for RuntimeService {
                 tenants.push(Some(t));
             }
             for tenant in tenants {
-                let entries = {
-                    let rt = self.store.runtime_for(tenant.as_deref());
-                    list_task_indices(&rt)?
-                };
-                for entry in entries {
-                    if entry.phase == ExecutionPhase::Cancelled {
-                        report.skipped_cancelled_ids.push(entry.task_id);
-                        continue;
-                    }
-                    if !entry.phase.is_resumable_on_restart() {
-                        report.skipped_paused_or_finished_ids.push(entry.task_id);
-                        continue;
-                    }
-                    let claim = {
-                        let rt = self.store.runtime_for(tenant.as_deref());
-                        claim_for_resume(&rt, &entry.task_id, Self::now_ms())?
-                    };
-                    match claim {
-                        ResumeClaim::Claimed {
-                            contract,
-                            bundle,
-                            state,
-                            token,
-                        } => {
-                            let _res = self
-                                .execute_plan_from_state(
-                                    &contract,
-                                    &bundle.plan,
-                                    &bundle.completed_snapshots,
-                                    *state,
-                                    token,
-                                )
-                                .await?;
-                            report.resumed_task_ids.push(entry.task_id);
-                        }
-                        ResumeClaim::NeedsReviewUncertain {
-                            task_id,
-                            uncertain_keys,
-                        } => {
-                            report
-                                .review_required_uncertain_effects
-                                .push((task_id, uncertain_keys));
-                        }
-                        ResumeClaim::Skipped => {
-                            report.skipped_paused_or_finished_ids.push(entry.task_id);
-                        }
-                    }
-                }
+                self.resume_for_scope(tenant.as_deref(), None, &mut report)
+                    .await?;
             }
             Ok(report)
         })

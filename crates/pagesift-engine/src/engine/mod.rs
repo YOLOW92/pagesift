@@ -478,6 +478,58 @@ impl Engine for Scraper {
         ))
     }
 
+    fn mesh<'a>(
+        &'a self,
+        tenant: Option<&'a str>,
+        request: serde_json::Value,
+    ) -> BoxFuture<'a, Result<serde_json::Value, ApiError>> {
+        Box::pin(crate::mesh::dispatch(self, tenant, request))
+    }
+
+    fn mesh_budgeted<'a>(
+        &'a self,
+        tenant: Option<&'a str>,
+        request: serde_json::Value,
+        budget: Arc<dyn pagesift_api::PageBudget>,
+    ) -> BoxFuture<'a, Result<serde_json::Value, ApiError>> {
+        Box::pin(crate::mesh::dispatch_with_budget(
+            self,
+            tenant,
+            request,
+            Some(budget),
+        ))
+    }
+
+    fn compute<'a>(
+        &'a self,
+        tenant: Option<&'a str>,
+        request: serde_json::Value,
+    ) -> BoxFuture<'a, Result<serde_json::Value, ApiError>> {
+        Box::pin(crate::compute::dispatch(self, tenant, request))
+    }
+
+    fn runtime<'a>(
+        &'a self,
+        tenant: Option<&'a str>,
+        request: serde_json::Value,
+    ) -> BoxFuture<'a, Result<serde_json::Value, ApiError>> {
+        Box::pin(crate::runtime::dispatch(self, tenant, request))
+    }
+
+    fn runtime_budgeted<'a>(
+        &'a self,
+        tenant: Option<&'a str>,
+        request: serde_json::Value,
+        budget: Arc<dyn pagesift_api::PageBudget>,
+    ) -> BoxFuture<'a, Result<serde_json::Value, ApiError>> {
+        Box::pin(crate::runtime::dispatch_with_budget(
+            self,
+            tenant,
+            request,
+            Some(budget),
+        ))
+    }
+
     fn store(&self) -> Option<&pagesift_store::Store> {
         self.store_ref()
     }
@@ -513,6 +565,68 @@ impl Engine for Scraper {
             (false, false) => &[
                 "markdown", "html", "rawHtml", "links", "images", "extract", "graph",
             ],
+        }
+    }
+}
+
+impl Scraper {
+    /// Construct an ephemeral lightweight handle sharing the underlying `Arc` subsystems
+    /// (`Policy`, `Store`, `ChatClient`, `SearchBackend`, `PageOcr`, `Audit`, `Hooks`, `Sessions`)
+    /// for a single `Engine::runtime` dispatch call without creating any `Arc<Scraper>` cycle.
+    pub(crate) fn shallow_clone_for_runtime(&self) -> Self {
+        let browsers: Vec<(PoolConfig, OnceCell<Option<Arc<BrowserPool>>>)> = self
+            .browsers
+            .iter()
+            .map(|(cfg, cell)| {
+                let cloned_cell = match cell.get() {
+                    Some(existing) => OnceCell::new_with(Some(existing.clone())),
+                    None => OnceCell::new(),
+                };
+                (cfg.clone(), cloned_cell)
+            })
+            .collect();
+        let launch_failed = (0..browsers.len()).map(|_| Default::default()).collect();
+        let launch_notes = (0..browsers.len()).map(|_| Default::default()).collect();
+        let pages = std::sync::OnceLock::new();
+        if let Some(runner) = self.pages.get() {
+            let _ = pages.set(Arc::clone(runner));
+        }
+        Self {
+            policy: Arc::clone(&self.policy),
+            itna: self.itna,
+            identities: pagesift_policy::identity_pool::IdentityPool::new(
+                pagesift_net::SessionConfig::default(),
+                64,
+                4,
+            ),
+            store: self.store.clone(),
+            llm: self.llm.clone(),
+            search: self.search.clone(),
+            ocr: self.ocr.clone(),
+            browser_private_network: self.browser_private_network,
+            browser_allow: self.browser_allow.clone(),
+            browsers,
+            launch_failed,
+            launch_notes,
+            launch_broken: std::sync::atomic::AtomicBool::new(
+                self.launch_broken
+                    .load(std::sync::atomic::Ordering::Relaxed),
+            ),
+            crawl_slots: pagesift_policy::AdaptiveConcurrencyGate::new(self.concurrency().max(1)),
+            learner: crate::learn::HostLearner::default(),
+            planner: planner::RenderPlanner::default(),
+            render_stats: render_stats::RenderStats::with_cpu_capacity(
+                pagesift_net::resources::default_cpu_threads(),
+            ),
+            audit: self.audit.clone(),
+            hooks: self.hooks.clone(),
+            secrets: self.secrets.clone(),
+            pages,
+            sessions: Arc::clone(&self.sessions),
+            sync_locks: std::sync::Mutex::new(std::collections::HashMap::new()),
+            context_locks: std::sync::Mutex::new(std::collections::HashMap::new()),
+            context_cache: crate::context::cache::ContextIndexCache::new(),
+            resolve_locks: std::sync::Mutex::new(std::collections::HashMap::new()),
         }
     }
 }

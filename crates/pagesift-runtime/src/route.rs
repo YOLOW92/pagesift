@@ -237,6 +237,8 @@ pub struct SanitizedObservation {
 #[serde(rename_all = "camelCase")]
 pub struct ControlPlaneViolationAudit {
     pub seq: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
     pub source_id: String,
     pub origin_root: String,
     pub detail: String,
@@ -328,6 +330,18 @@ impl ControlPlaneFence {
         audit_store: Option<&RuntimeStore<'_>>,
         timestamp_ms: u64,
     ) -> Result<SanitizedObservation, RuntimeError> {
+        Self::inspect_and_sanitize_for_task(data, auth, audit_store, None, timestamp_ms)
+    }
+
+    /// Inspects [`UntrustedData`] for control-plane injection, associating any persisted violation
+    /// audit record in `wevt` with `task_id` for per-task event querying.
+    pub fn inspect_and_sanitize_for_task(
+        data: &UntrustedData,
+        auth: &AuthScope,
+        audit_store: Option<&RuntimeStore<'_>>,
+        task_id: Option<&str>,
+        timestamp_ms: u64,
+    ) -> Result<SanitizedObservation, RuntimeError> {
         let mut violations = Vec::new();
         scan_value(&data.content, "$", 0, &mut violations);
 
@@ -342,6 +356,7 @@ impl ControlPlaneFence {
             if let Some(store) = audit_store {
                 let _ = record_violation_audit(
                     store,
+                    task_id,
                     &data.source_id,
                     &data.origin_root,
                     &detail,
@@ -507,6 +522,7 @@ fn scan_text(text: &str, path: &str, depth: usize, violations: &mut Vec<String>)
 
 fn record_violation_audit(
     store: &RuntimeStore<'_>,
+    task_id: Option<&str>,
     source_id: &str,
     origin_root: &str,
     detail: &str,
@@ -521,6 +537,7 @@ fn record_violation_audit(
         .saturating_add(1);
     let rec = ControlPlaneViolationAudit {
         seq: next_seq,
+        task_id: task_id.map(str::to_owned),
         source_id: source_id.to_owned(),
         origin_root: origin_root.to_owned(),
         detail: detail.to_owned(),

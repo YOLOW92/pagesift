@@ -927,6 +927,7 @@ async fn end_to_end_mesh_compute_runtime_composition() {
         &tenant_ctx,
         NodeDescriptor {
             node_id: "node-fin-1".to_owned(),
+            endpoint_url: None,
             domains,
             freshness_ms: 1_000,
             acl_tenants,
@@ -1209,6 +1210,7 @@ async fn mesh_query_least_privilege_scopes_and_derived_export_enforced() {
         &reg_ctx,
         NodeDescriptor {
             node_id: "node-lp-1".to_owned(),
+            endpoint_url: None,
             domains,
             freshness_ms: 1_000,
             acl_tenants,
@@ -1515,4 +1517,214 @@ async fn all_cached_steps_transition_to_finished_phase() {
         .unwrap();
     assert_eq!(final_state.phase, crate::task::ExecutionPhase::Finished);
     assert_eq!(final_state.outcome_state, TaskOutcomeState::Done);
+}
+
+#[tokio::test]
+async fn step_executor_delegates_loop_context_resolve_while_running_builtin_mesh_and_compute() {
+    let dir = tempdir().unwrap();
+    let store = Arc::new(Store::open(Config::new(dir.path())).unwrap());
+
+    let transport = Arc::new(InMemoryMeshTransport::new());
+    let mesh = Arc::new(MeshService::new(
+        Arc::clone(&store),
+        Arc::clone(&transport) as Arc<dyn pagesift_mesh::link::MeshTransport>,
+        MeshConfig::default(),
+    ));
+    let reg_ctx = TenantContext::new("tenant-mix", "alice", 3, ["*".to_owned()], true);
+    mesh.register_node(
+        &reg_ctx,
+        NodeDescriptor {
+            node_id: "node-mix-1".to_owned(),
+            endpoint_url: None,
+            domains: ["finance".to_owned()].into_iter().collect(),
+            freshness_ms: 500,
+            acl_tenants: ["tenant-mix".to_owned()].into_iter().collect(),
+            max_bundle_bytes: 1_048_576,
+            avg_rtt_ms: 8,
+            capability_version: 1,
+            trust_tier: 2,
+            revoked: false,
+        },
+    )
+    .unwrap();
+    transport.set_node_behavior(
+        "node-mix-1",
+        SimulatedNodeBehavior::Respond(NodeHitBatch {
+            node_id: "node-mix-1".to_owned(),
+            rtt_ms: 8,
+            hits: vec![MatchedKnowledgeHit {
+                hit_id: "hit-mix-1".to_owned(),
+                entity_id: "ALPHA".to_owned(),
+                field_name: "revenue".to_owned(),
+                value: json!(135.0),
+                context_currency: Some("USD".to_owned()),
+                source_url: "https://docs.example.com/q3".to_owned(),
+                origin_root: Some("https://docs.example.com/q3".to_owned()),
+                provenance: ForwardedProvenance {
+                    origin_node: "node-mix-1".to_owned(),
+                    forwarder_node: None,
+                    origin_trust_tier: 2,
+                    forwarder_trust_tier: 2,
+                },
+                acl: AclPolicy::open_for_tenant("tenant-mix"),
+                epistemic_kind: EpistemicKind::Evidence,
+                observed_at_ms: 1_000,
+                valid_window_ms: None,
+                relevance_score: 0.95,
+            }],
+        }),
+    );
+
+    let compute =
+        Arc::new(ComputeService::new(Arc::clone(&store), Some("tenant-mix".to_owned())).unwrap());
+    let exec_counts = Arc::new(MutexMap::default());
+    let exec = Arc::new(ScriptedExecutor {
+        outcome_for_step: BTreeMap::new(),
+        untrusted_for_step: BTreeMap::new(),
+        side_effect_for_step: BTreeMap::new(),
+        executed_counts: Arc::clone(&exec_counts),
+    });
+
+    let svc = RuntimeService::with_engines(
+        Arc::clone(&store),
+        Some(mesh as Arc<dyn MeshProvider>),
+        Some(compute as Arc<dyn ComputeEngine>),
+    )
+    .with_step_executor(exec);
+
+    let calc_req = CalcRequest {
+        calc_id: "clc_t_mix_1".to_owned(),
+        formula_id: "growth_mix".to_owned(),
+        op: CalcOp::GrowthRate,
+        inputs: vec![AlignedInputSeries {
+            series_id: "s_alpha".to_owned(),
+            entity_id: "ALPHA".to_owned(),
+            metric_key: "revenue".to_owned(),
+            unit: ComputeUnit::Dimensionless,
+            points: vec![
+                SeriesPoint {
+                    timestamp_ms: 1_000,
+                    period_label: "2025Q2".to_owned(),
+                    calendar: CalendarKind::Calendar,
+                    flow: FlowKind::PeriodStandalone,
+                    value: Some(100.0),
+                    std_err: None,
+                    interval: None,
+                    evidence: EvidenceRef {
+                        evidence_id: EvidenceRef::compute_id(
+                            "u1",
+                            "r1",
+                            EvidencePolarity::Supports,
+                        ),
+                        epistemic_kind: EpistemicKind::Evidence,
+                        polarity: EvidencePolarity::Supports,
+                        unit_id: "u1".to_owned(),
+                        revision_id: "r1".to_owned(),
+                        content_hash: "h1".to_owned(),
+                        doc_id: "d1".to_owned(),
+                        resource_key: "https://docs.example.com/q2".to_owned(),
+                        source_url: "https://docs.example.com/q2".to_owned(),
+                        origin_root: "https://docs.example.com/q2".to_owned(),
+                        origin_independent: true,
+                        byte_start: 0,
+                        byte_end: 0,
+                        page_number: None,
+                        heading_path: Vec::new(),
+                        observed_at_ms: 1_000,
+                        valid_from: None,
+                        valid_until: None,
+                        unit_status: UnitStatus::Active,
+                        excerpt: "100".to_owned(),
+                        explicitly_cited: true,
+                        match_reason: "test".to_owned(),
+                    },
+                    revision: 1,
+                    origin_root: "https://docs.example.com/q2".to_owned(),
+                },
+                SeriesPoint {
+                    timestamp_ms: 2_000,
+                    period_label: "2025Q3".to_owned(),
+                    calendar: CalendarKind::Calendar,
+                    flow: FlowKind::PeriodStandalone,
+                    value: Some(135.0),
+                    std_err: None,
+                    interval: None,
+                    evidence: EvidenceRef {
+                        evidence_id: EvidenceRef::compute_id(
+                            "u2",
+                            "r2",
+                            EvidencePolarity::Supports,
+                        ),
+                        epistemic_kind: EpistemicKind::Evidence,
+                        polarity: EvidencePolarity::Supports,
+                        unit_id: "u2".to_owned(),
+                        revision_id: "r2".to_owned(),
+                        content_hash: "h2".to_owned(),
+                        doc_id: "d2".to_owned(),
+                        resource_key: "https://docs.example.com/q3".to_owned(),
+                        source_url: "https://docs.example.com/q3".to_owned(),
+                        origin_root: "https://docs.example.com/q3".to_owned(),
+                        origin_independent: true,
+                        byte_start: 0,
+                        byte_end: 0,
+                        page_number: None,
+                        heading_path: Vec::new(),
+                        observed_at_ms: 2_000,
+                        valid_from: None,
+                        valid_until: None,
+                        unit_status: UnitStatus::Active,
+                        excerpt: "135".to_owned(),
+                        explicitly_cited: true,
+                        match_reason: "test".to_owned(),
+                    },
+                    revision: 2,
+                    origin_root: "https://docs.example.com/q3".to_owned(),
+                },
+            ],
+            max_missing_rate: None,
+            fx_rates: BTreeMap::new(),
+            allow_ytd_differencing: false,
+            allow_forecast: false,
+        }],
+        weights: Vec::new(),
+        matrix_lhs: None,
+        matrix_rhs: None,
+        precision: PrecisionSpec::default(),
+        missing_policy: MissingPolicy::Reject,
+        correlation: 0.0,
+        skip_align_check: false,
+    };
+    svc.register_calc_request("clc_t_mix_1", calc_req);
+
+    let mut contract = base_contract(
+        "t_mix_1",
+        "tenant-mix",
+        "compute revenue growth across mesh",
+        RouteMode::Native,
+    );
+    contract.auth.allow_remote_mesh = true;
+    contract.auth.allowed_tools.insert("mesh.query".to_owned());
+    contract.auth.mesh_clearance = 3;
+    contract.auth.mesh_scopes.insert("*".to_owned());
+
+    let res = svc.submit_task(contract).await.unwrap();
+    assert_eq!(res.state.outcome_state, TaskOutcomeState::Done);
+    // StepExecutor ran LoopSync, ContextSearchPack, ResolveCheck...
+    assert_eq!(exec_counts.get("s1_loop_sync"), 1);
+    assert_eq!(exec_counts.get("s2_context_pack"), 1);
+    assert_eq!(exec_counts.get("s_resolve_check"), 1);
+    // ...while built-in MeshQuery and ComputeCalc were NOT intercepted by StepExecutor!
+    assert_eq!(exec_counts.get("s3_mesh_query"), 0);
+    assert_eq!(exec_counts.get("s4_compute_calc"), 0);
+
+    let mesh_out = res.step_outputs.get("s3_mesh_query").expect("mesh output");
+    assert_eq!(mesh_out["results"].as_array().unwrap().len(), 1);
+    assert_eq!(mesh_out["results"][0]["hitId"], "hit-mix-1");
+
+    let calc_out = res
+        .step_outputs
+        .get("s4_compute_calc")
+        .expect("compute output");
+    let growth = calc_out["values"][0].as_f64().expect("growth value");
+    assert!((growth - 0.35).abs() < 1e-9, "expected 0.35, got {growth}");
 }

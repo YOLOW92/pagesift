@@ -140,10 +140,11 @@ impl RuntimeService {
             {
                 let rt = self.store.runtime_for(Some(&contract.auth.tenant_id));
                 for untrusted in &step_res.untrusted_payloads {
-                    let _sanitized = ControlPlaneFence::inspect_and_sanitize(
+                    let _sanitized = ControlPlaneFence::inspect_and_sanitize_for_task(
                         untrusted,
                         &contract.auth,
                         Some(&rt),
+                        Some(&contract.task_id),
                         Self::now_ms(),
                     )?;
                 }
@@ -321,7 +322,28 @@ impl RuntimeService {
         step: &PlanStep,
         prior_outputs: &BTreeMap<String, Value>,
     ) -> Result<StepExecutionOutput, RuntimeError> {
-        if let Some(exec) = &self.step_executor {
+        if let PlanStepKind::ModelAssist { external, .. } = &step.kind {
+            if contract.route_mode == RouteMode::Native {
+                return Err(RuntimeError::NativeOnlyBlocked(format!(
+                    "step '{}' blocked under RouteMode::Native",
+                    step.step_id
+                )));
+            }
+            if *external && !contract.auth.allow_external_llm {
+                return Err(RuntimeError::Unauthorized(
+                    "external LLM not permitted by AuthScope".to_owned(),
+                ));
+            }
+            if !*external && !contract.auth.allow_local_model && !contract.auth.allow_external_llm {
+                return Err(RuntimeError::Unauthorized(
+                    "local model not permitted by AuthScope".to_owned(),
+                ));
+            }
+        }
+
+        if let Some(exec) = &self.step_executor
+            && exec.handles_kind(&step.kind)
+        {
             return exec
                 .execute_step(StepExecutionInput {
                     contract,
@@ -468,36 +490,15 @@ impl RuntimeService {
                     }),
                 }
             }
-            PlanStepKind::ModelAssist { external, .. } => {
-                if contract.route_mode == RouteMode::Native {
-                    return Err(RuntimeError::NativeOnlyBlocked(format!(
-                        "step '{}' blocked under RouteMode::Native",
-                        step.step_id
-                    )));
-                }
-                if *external && !contract.auth.allow_external_llm {
-                    return Err(RuntimeError::Unauthorized(
-                        "external LLM not permitted by AuthScope".to_owned(),
-                    ));
-                }
-                if !*external
-                    && !contract.auth.allow_local_model
-                    && !contract.auth.allow_external_llm
-                {
-                    return Err(RuntimeError::Unauthorized(
-                        "local model not permitted by AuthScope".to_owned(),
-                    ));
-                }
-                Ok(StepExecutionOutput {
-                    outcome: TaskOutcomeState::Review,
-                    output: json!({ "status": "no_model_backend_configured" }),
-                    untrusted_payloads: Vec::new(),
-                    side_effect: None,
-                    model_cost_e4: 0,
-                    reverify_cost: 0.0,
-                    detail: Some("model backend not configured".to_owned()),
-                })
-            }
+            PlanStepKind::ModelAssist { .. } => Ok(StepExecutionOutput {
+                outcome: TaskOutcomeState::Review,
+                output: json!({ "status": "no_model_backend_configured" }),
+                untrusted_payloads: Vec::new(),
+                side_effect: None,
+                model_cost_e4: 0,
+                reverify_cost: 0.0,
+                detail: Some("model backend not configured".to_owned()),
+            }),
             PlanStepKind::ResolveCheck {
                 conclusion_id,
                 min_roots,

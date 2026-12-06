@@ -372,6 +372,16 @@ pub fn commit_recompiled_plan_with_fence(
     state.phase = ExecutionPhase::Compiling;
     state.updated_at_ms = now_ms;
 
+    let index = TaskIndexEntry {
+        task_id: state.task_id.clone(),
+        tenant_id: state.tenant_id.clone(),
+        phase: state.phase,
+        outcome_state: state.outcome_state,
+        continuous: load_task_contract(store, &state.task_id)?.is_some_and(|c| c.continuous),
+        updated_at_ms: now_ms,
+    };
+    let idx_bytes = serde_json::to_vec(&index)
+        .map_err(|e| RuntimeError::InvalidInput(format!("encode widx: {e}")))?;
     let pln_bytes = serde_json::to_vec(bundle)
         .map_err(|e| RuntimeError::InvalidInput(format!("encode wpln: {e}")))?;
     let liv_bytes = serde_json::to_vec(&state)
@@ -384,6 +394,11 @@ pub fn commit_recompiled_plan_with_fence(
         token.generation,
         &token.instance_id,
         &[
+            StoreWriteOp::Put {
+                tag: "widx".to_owned(),
+                parts: vec![state.task_id.clone()],
+                payload: idx_bytes,
+            },
             StoreWriteOp::Put {
                 tag: "wpln".to_owned(),
                 parts: vec![state.task_id.clone()],

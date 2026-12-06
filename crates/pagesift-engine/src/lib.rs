@@ -5,13 +5,16 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod change;
+pub mod compute;
 pub mod context;
 pub mod crawl;
 pub mod discovery;
 pub mod engine;
 pub mod graph;
+pub mod mesh;
 pub mod notice;
 pub mod resolve;
+pub mod runtime;
 pub mod scripts;
 pub mod sync;
 

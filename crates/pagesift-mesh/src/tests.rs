@@ -68,6 +68,7 @@ fn tenant_ctx(tenant: &str, actor: &str, clearance: u8, allow_derived: bool) -> 
 fn make_node(node_id: &str, tenant: &str, domains: &[&str], rtt: u32) -> NodeDescriptor {
     NodeDescriptor {
         node_id: node_id.to_owned(),
+        endpoint_url: None,
         domains: domains.iter().map(|s| (*s).to_owned()).collect(),
         freshness_ms: 1000,
         acl_tenants: [tenant.to_owned()].into_iter().collect(),
@@ -1272,4 +1273,37 @@ async fn empty_and_whitespace_tenant_or_actor_rejected_across_entrypoints() {
 
     // Global unscoped namespace must remain completely untouched.
     assert!(store.mesh().list_parts("mnod", &[]).unwrap().is_empty());
+}
+
+#[test]
+fn node_descriptor_endpoint_url_serde_compat_and_persistence() {
+    let legacy_json = serde_json::json!({
+        "nodeId": "legacy-node",
+        "domains": ["finance"],
+        "freshnessMs": 500,
+        "aclTenants": ["tenant-a"],
+        "maxBundleBytes": 1024,
+        "avgRttMs": 20,
+        "capabilityVersion": 1,
+        "trustTier": 5,
+        "revoked": false
+    });
+    let decoded: NodeDescriptor = serde_json::from_value(legacy_json).expect("decode legacy");
+    assert_eq!(decoded.endpoint_url, None);
+
+    let dir = TestDir::new("endpoint_url");
+    let store = open_store(&dir);
+    let transport = Arc::new(InMemoryMeshTransport::new());
+    let svc = MeshService::new(store, transport, MeshConfig::default());
+    let auth = tenant_ctx("tenant-a", "alice", 5, true);
+
+    let node = make_node("http-node-1", "tenant-a", &["finance"], 15)
+        .with_endpoint_url("http://127.0.0.1:4101");
+    svc.register_node(&auth, node).expect("register");
+    let nodes = svc.discover_nodes(&auth).expect("discover");
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(
+        nodes[0].endpoint_url.as_deref(),
+        Some("http://127.0.0.1:4101")
+    );
 }

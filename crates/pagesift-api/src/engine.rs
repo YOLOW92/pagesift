@@ -319,6 +319,66 @@ pub trait Engine: Send + Sync + 'static {
     ) -> BoxFuture<'a, Result<Value, ApiError>> {
         self.resolve(tenant, request)
     }
+
+    /// Execute a 1.8 Mesh operation (`link_*`, `match_*`, `bundle_*`, `memory_*`, `events_*`,
+    /// `team_*`, `trust_*`, `learn_*`).
+    fn mesh<'a>(
+        &'a self,
+        _tenant: Option<&'a str>,
+        _request: Value,
+    ) -> BoxFuture<'a, Result<Value, ApiError>> {
+        Box::pin(async { Err(ApiError::unsupported("mesh is not available in this build")) })
+    }
+
+    /// Execute a 1.8 Mesh operation constrained by a caller's daily [`PageBudget`].
+    fn mesh_budgeted<'a>(
+        &'a self,
+        tenant: Option<&'a str>,
+        request: Value,
+        _budget: Arc<dyn PageBudget>,
+    ) -> BoxFuture<'a, Result<Value, ApiError>> {
+        self.mesh(tenant, request)
+    }
+
+    /// Execute a 1.9 Compute operation (`align`, `calc`, `update`, `scenario`, `recipes`,
+    /// `recipe_get`, `run`, `runs`, `learn`, `learn_status`).
+    fn compute<'a>(
+        &'a self,
+        _tenant: Option<&'a str>,
+        _request: Value,
+    ) -> BoxFuture<'a, Result<Value, ApiError>> {
+        Box::pin(async {
+            Err(ApiError::unsupported(
+                "compute is not available in this build",
+            ))
+        })
+    }
+
+    /// Execute a 2.0 Runtime operation (`compile`, `route`, `submit`, `tasks`, `get`, `pause`,
+    /// `cancel`, `recompile`, `resume`, `retry`, `compose`, `learn`, `learn_status`, `templates`,
+    /// `events`, `history`).
+    fn runtime<'a>(
+        &'a self,
+        _tenant: Option<&'a str>,
+        _request: Value,
+    ) -> BoxFuture<'a, Result<Value, ApiError>> {
+        Box::pin(async {
+            Err(ApiError::unsupported(
+                "runtime is not available in this build",
+            ))
+        })
+    }
+
+    /// Execute a 2.0 Runtime operation constrained by a caller's daily [`PageBudget`] for network
+    /// acquisition during step execution (`LoopSync` / `ContextSearchPack` / `ResolveCheck`).
+    fn runtime_budgeted<'a>(
+        &'a self,
+        tenant: Option<&'a str>,
+        request: Value,
+        _budget: Arc<dyn PageBudget>,
+    ) -> BoxFuture<'a, Result<Value, ApiError>> {
+        self.runtime(tenant, request)
+    }
 }
 
 /// agent 运行的回报和额度，由 API 层的任务管理实现；`()` 是不回报、不限额的实现。

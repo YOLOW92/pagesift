@@ -294,6 +294,9 @@ pub fn try_router(engine: Arc<dyn Engine>, config: Config) -> Result<Router, Api
         .merge(crate::sources::routes())
         .merge(crate::context::routes())
         .merge(crate::resolve::routes())
+        .merge(crate::mesh::routes())
+        .merge(crate::compute::routes())
+        .merge(crate::runtime::routes())
         .route_layer(middleware::from_fn_with_state(state.clone(), auth));
 
     Ok(Router::new()
