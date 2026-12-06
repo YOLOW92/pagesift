@@ -74,6 +74,21 @@ pub async fn resolve(scraper: &Scraper, request: Value) -> Result<Value, ApiErro
     <Scraper as Engine>::resolve(scraper, None, request).await
 }
 
+/// Executes a 1.8 Mesh operation (`link_*`, `match_*`, `bundle_*`, `memory_*`, `events_*`, `team_*`, `trust_*`, `learn_*`).
+pub async fn mesh(scraper: &Scraper, request: Value) -> Result<Value, ApiError> {
+    crate::mcr_ops::mesh(scraper, request).await
+}
+
+/// Executes a 1.9 Compute operation (`align`, `calc`, `update`, `scenario`, `recipes`, `recipe_get`, `run`, `runs`, `learn`).
+pub async fn compute(scraper: &Scraper, request: Value) -> Result<Value, ApiError> {
+    crate::mcr_ops::compute(scraper, request).await
+}
+
+/// Executes a 2.0 Runtime operation (`compile`, `route`, `submit`, `tasks`, `get`, `pause`, `cancel`, `recompile`, `resume`, `retry`, `compose`, `events`, `history`, `learn`, `templates`).
+pub async fn runtime(scraper: &Scraper, request: Value) -> Result<Value, ApiError> {
+    crate::mcr_ops::runtime(scraper, request).await
+}
+
 /// Runs a persistent Loop sync source operation (`create`, `list`, `get`, `delete`, `run`, `state`, `deltas`).
 pub async fn sync(scraper: &Scraper, request: Value) -> Result<Value, ApiError> {
     let mut args = normalize_object(request, &["freshness", "budget"])?;

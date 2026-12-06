@@ -29,6 +29,7 @@ mod images;
 mod interact;
 mod itna_remediation_it;
 mod jina;
+mod mcr;
 mod monitor;
 mod multihost;
 mod ocr;

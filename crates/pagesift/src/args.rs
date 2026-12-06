@@ -481,6 +481,12 @@ pub(crate) enum Command {
         #[command(subcommand)]
         action: commands::resolve::ResolveCommand,
     },
+    /// Multi-node 1.8 Mesh federation, entity alignment, bundles, shared memory, events, teams, trust, and learning
+    Mesh(commands::mesh::MeshArgs),
+    /// Evidence-grounded 1.9 Compute alignment, calculations, incremental DAG updates, isolated scenarios, and recipes
+    Compute(commands::compute::ComputeArgs),
+    /// Deterministic 2.0 Runtime task compilation, routing, durable execution, composition, and templates
+    Runtime(commands::runtime::RuntimeArgs),
     /// Evaluate content extraction on local dataset snapshots
     Bench {
         /// Directory holding 1-0-0.csv and snapshots/ (see benchmarks/common/fetch_snapshots.py)

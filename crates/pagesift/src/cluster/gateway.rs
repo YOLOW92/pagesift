@@ -525,6 +525,48 @@ impl Engine for ClusterEngine {
     ) -> BoxFuture<'a, Result<serde_json::Value, ApiError>> {
         Engine::resolve_budgeted(&*self.scraper, tenant, request, budget)
     }
+
+    fn mesh<'a>(
+        &'a self,
+        tenant: Option<&'a str>,
+        request: serde_json::Value,
+    ) -> BoxFuture<'a, Result<serde_json::Value, ApiError>> {
+        Engine::mesh(&*self.scraper, tenant, request)
+    }
+
+    fn mesh_budgeted<'a>(
+        &'a self,
+        tenant: Option<&'a str>,
+        request: serde_json::Value,
+        budget: Arc<dyn pagesift_api::PageBudget>,
+    ) -> BoxFuture<'a, Result<serde_json::Value, ApiError>> {
+        Engine::mesh_budgeted(&*self.scraper, tenant, request, budget)
+    }
+
+    fn compute<'a>(
+        &'a self,
+        tenant: Option<&'a str>,
+        request: serde_json::Value,
+    ) -> BoxFuture<'a, Result<serde_json::Value, ApiError>> {
+        Engine::compute(&*self.scraper, tenant, request)
+    }
+
+    fn runtime<'a>(
+        &'a self,
+        tenant: Option<&'a str>,
+        request: serde_json::Value,
+    ) -> BoxFuture<'a, Result<serde_json::Value, ApiError>> {
+        Engine::runtime(&*self.scraper, tenant, request)
+    }
+
+    fn runtime_budgeted<'a>(
+        &'a self,
+        tenant: Option<&'a str>,
+        request: serde_json::Value,
+        budget: Arc<dyn pagesift_api::PageBudget>,
+    ) -> BoxFuture<'a, Result<serde_json::Value, ApiError>> {
+        Engine::runtime_budgeted(&*self.scraper, tenant, request, budget)
+    }
 }
 
 fn interact_on_gateway() -> ApiError {

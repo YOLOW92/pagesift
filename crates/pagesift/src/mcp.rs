@@ -69,6 +69,15 @@ fn engine_tools_with(
     tools.push(Arc::new(crate::mcp_resolve::ResolveTool {
         engine: engine.clone(),
     }));
+    tools.push(Arc::new(crate::mcp_mesh::MeshTool {
+        engine: engine.clone(),
+    }));
+    tools.push(Arc::new(crate::mcp_compute::ComputeTool {
+        engine: engine.clone(),
+    }));
+    tools.push(Arc::new(crate::mcp_runtime::RuntimeTool {
+        engine: engine.clone(),
+    }));
     tools.push(Arc::new(Batch(engine, jobs.clone(), caps)));
     tools.push(Arc::new(crate::mcp_graph::GraphQueryTool(jobs)));
     tools
@@ -85,7 +94,7 @@ pub fn capabilities(engine: &dyn Engine) -> Capabilities {
 }
 
 /// 客户端自报的名字，写进审计日志区分是哪个会话发起的抓取。
-fn client_name(ctx: &ToolContext) -> String {
+pub(crate) fn client_name(ctx: &ToolContext) -> String {
     ctx.client_info()
         .and_then(|c| c.get("name"))
         .and_then(Value::as_str)
@@ -177,7 +186,7 @@ fn parse<T: serde::de::DeserializeOwned>(args: Value, known: &[&[&str]]) -> Resu
     serde_json::from_value(args).map_err(|e| ToolError::new(format!("invalid arguments: {e}")))
 }
 
-fn tool_error(e: ApiError) -> ToolError {
+pub(crate) fn tool_error(e: ApiError) -> ToolError {
     let mut details = json!({ "code": e.code.as_str() });
     if let Some(d) = e.details {
         details["details"] = d;

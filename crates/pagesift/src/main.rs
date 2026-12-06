@@ -162,6 +162,9 @@ fn run(command: Command, cfg: pagesift::config::Config) -> Result<ExitCode> {
         Command::Sync { action } => commands::sync::run(action, cfg),
         Command::Context { action } => commands::context::run(action, cfg),
         Command::Resolve { action } => commands::resolve::run(action, cfg),
+        Command::Mesh(args) => commands::mesh::run(args, cfg),
+        Command::Compute(args) => commands::compute::run(args, cfg),
+        Command::Runtime(args) => commands::runtime::run(args, cfg),
         Command::Agent {
             prompt,
             urls,

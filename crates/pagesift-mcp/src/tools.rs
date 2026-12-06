@@ -30,6 +30,7 @@ pub const AGENT_STATUS: &str = "pagesift_agent_status";
 pub use crate::tools_loop::{
     CONTEXT, GRAPH_QUERY, RESOLVE, SYNC, context_def, graph_query_def, resolve_def, sync_def,
 };
+pub use crate::tools_mcr::{COMPUTE, MESH, RUNTIME, compute_def, mesh_def, runtime_def};
 
 /// 单页抓取选项（不含 `url`），由引擎能力生成，见 [`crate::options`]。
 pub fn scrape_options_schema(caps: &Capabilities) -> Value {

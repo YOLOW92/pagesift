@@ -39,6 +39,7 @@ mod stdio;
 mod tool;
 pub mod tools;
 mod tools_loop;
+mod tools_mcr;
 
 pub use http::{HttpConfig, router, serve_http, serve_listener};
 pub use options::Capabilities;
