@@ -9,8 +9,8 @@ use pagesift_graph::context::{
     AssetKind, AssetSpecStamp, IndexVisibility, KnowledgeUnit, UnitMatchMode,
 };
 use pagesift_graph::{
-    ClaimRecord, ConflictRecord, DocNode, FactCluster, SourceKind, TemporalSemantics, host_of,
-    sha256_hex,
+    CitationEdge, ClaimRecord, ConflictRecord, DocNode, FactCluster, SourceKind, TemporalSemantics,
+    host_of, sha256_hex,
 };
 use pagesift_store::{LoadedVersionSnapshot, ResourceLifecycleState};
 
@@ -495,4 +495,24 @@ pub async fn load_corpus(
         visibilities: loaded.visibilities,
         warnings: load_warnings,
     })
+}
+
+/// Load persisted [`CitationEdge`] topology for bounded 2-hop citation graph recall (respecting `as_of_ms`).
+pub async fn load_corpus_citations(
+    scraper: &Scraper,
+    tenant: Option<&str>,
+    as_of_ms: Option<u64>,
+) -> Vec<CitationEdge> {
+    let Some(store) = scraper.store_ref().cloned() else {
+        return Vec::new();
+    };
+    let tenant_owned = tenant.map(str::to_owned);
+    store
+        .blocking(move |st| {
+            st.graph_for(tenant_owned.as_deref())
+                .load_lineage_and_citations(as_of_ms)
+                .map(|(_, citations)| citations)
+                .unwrap_or_default()
+        })
+        .await
 }

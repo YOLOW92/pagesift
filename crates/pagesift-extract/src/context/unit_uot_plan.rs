@@ -93,7 +93,7 @@ pub(crate) fn run_chunked_bounded_uot(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn apply_uot_plan(
+pub(crate) fn apply_uot_plan(
     prev_live: &[KnowledgeUnit],
     fresh: &mut [KnowledgeUnit],
     sub_old: &[usize],
@@ -441,14 +441,29 @@ fn apply_uot_plan(
         }
     }
 
-    // Apply all symmetric ambiguous markings atomically before 1-to-1 rewrites
+    // Apply all symmetric ambiguous markings atomically before 1-to-1 rewrites,
+    // tracking every batch-occupied `unit_id` so identical-offset synthetic clones stay distinct.
+    let amb_new_indices: BTreeSet<usize> = ambiguous_new.keys().map(|&lj| sub_new[lj]).collect();
+    let mut claimed_batch_ids: BTreeSet<String> = fresh
+        .iter()
+        .enumerate()
+        .filter(|(idx, _)| !amb_new_indices.contains(idx))
+        .map(|(_, u)| u.unit_id.clone())
+        .collect();
     for (lj, cands) in ambiguous_new {
         let nj = sub_new[lj];
         if new_matched[nj] {
             continue;
         }
         new_matched[nj] = true;
-        mark_ambiguous_unit(prev_live, &mut fresh[nj], sub_old, &cands, transitions);
+        mark_ambiguous_unit(
+            prev_live,
+            &mut fresh[nj],
+            sub_old,
+            &cands,
+            &mut claimed_batch_ids,
+            transitions,
+        );
     }
 
     // 4. Resolve remaining unambiguous 1-to-1 Rewrites
@@ -516,6 +531,7 @@ pub(crate) fn mark_ambiguous_unit(
     new_u: &mut KnowledgeUnit,
     sub_old: &[usize],
     raw_cands: &[(usize, f64)],
+    claimed_batch_ids: &mut BTreeSet<String>,
     transitions: &mut Vec<UnitTransition>,
 ) {
     let mut dedup_cands: Vec<(usize, f64)> = Vec::with_capacity(raw_cands.len());
@@ -544,8 +560,10 @@ pub(crate) fn mark_ambiguous_unit(
     let best_score = cands.first().map(|c| c.score).unwrap_or(0.5);
     let collides_with_old = dedup_cands
         .iter()
-        .any(|&(li, _)| prev_live[sub_old[li]].unit_id == new_u.unit_id);
-    if collides_with_old {
+        .any(|&(li, _)| prev_live[sub_old[li]].unit_id == new_u.unit_id)
+        || prev_live.iter().any(|u| u.unit_id == new_u.unit_id);
+    let collides_with_batch = claimed_batch_ids.contains(&new_u.unit_id);
+    if collides_with_old || collides_with_batch {
         let heading_join = new_u.location.heading_path.join("/");
         let parents_salt = competing_old_ids.join(",");
         let mut attempt = 0usize;
@@ -564,7 +582,9 @@ pub(crate) fn mark_ambiguous_unit(
             );
             let still_collides = dedup_cands
                 .iter()
-                .any(|&(li, _)| prev_live[sub_old[li]].unit_id == candidate_id);
+                .any(|&(li, _)| prev_live[sub_old[li]].unit_id == candidate_id)
+                || prev_live.iter().any(|u| u.unit_id == candidate_id)
+                || claimed_batch_ids.contains(&candidate_id);
             if !still_collides {
                 new_u.unit_id = candidate_id;
                 new_u.revision_id = KnowledgeUnit::compute_revision_id(
@@ -578,6 +598,7 @@ pub(crate) fn mark_ambiguous_unit(
             attempt += 1;
         }
     }
+    claimed_batch_ids.insert(new_u.unit_id.clone());
     new_u.lineage = UnitLineage {
         relation: UnitLineageKind::Ambiguous,
         parent_unit_ids: competing_old_ids.clone(),

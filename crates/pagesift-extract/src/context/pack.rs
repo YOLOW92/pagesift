@@ -17,6 +17,7 @@ use pagesift_graph::context::{
     PackOrdering, PackSelector, PackedSection, ProvenanceEntry, UnitKind,
 };
 
+use crate::context::pack_adapt::{PackAdaptHints, adapt_pack_strategy};
 use crate::context::pack_select::{
     CandidateItem, ClosureBundle, assign_independent_root_ids, marginal_bundle_cost,
     select_dpp_bundles, select_mmr_bundles, select_submodular_closure, select_topk_bundles,
@@ -30,11 +31,28 @@ const DEFAULT_SAFETY_MARGIN: f32 = 0.05;
 // [策略] 安全裕度上限 45% 防止可用预算归零
 const MAX_SAFETY_MARGIN: f32 = 0.45;
 
-/// Compile a [`ContextPack`] from a [`ContextSearchReport`] under token and evidence constraints.
+/// Compile a [`ContextPack`] from a [`ContextSearchReport`] under token and evidence constraints,
+/// dynamically adapting default selector/ordering while preserving non-default caller choices.
 pub fn compile_context_pack(
     req: &ContextPackRequest,
     report: &ContextSearchReport,
     search_micros: u64,
+) -> ContextPack {
+    compile_context_pack_adaptive(
+        req,
+        report,
+        search_micros,
+        PackAdaptHints::from_request_defaults(req),
+    )
+}
+
+/// Compile a [`ContextPack`] with explicit [`PackAdaptHints`] controlling task-aware adaptation
+/// and guaranteeing explicit selector/ordering overrides are never replaced.
+pub fn compile_context_pack_adaptive(
+    req: &ContextPackRequest,
+    report: &ContextSearchReport,
+    search_micros: u64,
+    adapt_hints: PackAdaptHints,
 ) -> ContextPack {
     let t_compile_start = Instant::now();
     let margin = if req.token_safety_margin.is_finite() {
@@ -178,8 +196,17 @@ pub fn compile_context_pack(
         omitted_reasons.push("conflict_disclosure_exceeds_budget".to_owned());
     }
 
+    let total_candidate_tokens: usize = items.iter().map(|it| it.cost_tokens).sum();
+    let adapt = adapt_pack_strategy(
+        req,
+        report,
+        unit_budget,
+        total_candidate_tokens,
+        adapt_hints,
+    );
+
     let t_rerank_start = Instant::now();
-    let chosen_bundles = match req.selector {
+    let chosen_bundles = match adapt.selector {
         PackSelector::TopKGreedy => select_topk_bundles(&bundles, &items, unit_budget),
         PackSelector::MmrGreedy => select_mmr_bundles(&bundles, &items, &report.hits, unit_budget),
         PackSelector::BoundedDpp => select_dpp_bundles(&bundles, &items, &report.hits, unit_budget),
@@ -250,7 +277,7 @@ pub fn compile_context_pack(
     }
 
     // 3. Apply prompt ordering (mitigating lost-in-the-middle when EdgeSalience is chosen)
-    order_selected_items(&mut flat_selected, &items, &report.hits, req.ordering);
+    order_selected_items(&mut flat_selected, &items, &report.hits, adapt.ordering);
 
     // 4. Render structured sections & enforce hard token ceiling (`total_tokens <= effective_budget`)
     let mut sections = Vec::with_capacity(flat_selected.len());
@@ -340,8 +367,8 @@ pub fn compile_context_pack(
         budget_insufficient,
         must_keep_preserved,
         omitted_must_keep_reasons: omitted_reasons,
-        selector_used: req.selector,
-        ordering_used: req.ordering,
+        selector_used: adapt.selector,
+        ordering_used: adapt.ordering,
         dimensions: report.dimensions,
         independent_source_count: indep_roots.len(),
         visibilities: report.visibilities.clone(),

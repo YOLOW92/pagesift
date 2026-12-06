@@ -2,9 +2,13 @@
 //! Python, Node.js, and C FFI.
 
 pub mod action;
+pub mod action_eval;
 pub(crate) mod action_support;
 pub(crate) mod cache;
 pub mod corpus;
+#[cfg(test)]
+mod deep_tests;
+pub mod feedback;
 pub mod ingest;
 pub mod sync_reconcile;
 pub(crate) mod validate;
@@ -13,14 +17,21 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use pagesift_api::{ApiError, ErrorCode, PageBudget};
-use pagesift_extract::context::compile_context_pack;
+use pagesift_extract::context::{PackAdaptHints, compile_context_pack_adaptive};
 use pagesift_graph::context::{ConsumerCheckpoint, UnitChangeKind};
 use pagesift_store::DEFAULT_DELTA_POLL_LIMIT;
 use serde_json::{Map, Value, json};
 
 pub use action::{
-    execute_action, execute_action_with_budget, load_learn_state, load_learn_state_with_warning,
-    save_learn_state, try_load_learn_state,
+    execute_action, execute_action_with_budget, execute_action_with_eval, load_learn_state,
+    load_learn_state_with_warning, save_learn_state, try_load_learn_state,
+};
+pub use action_eval::{ActionExecutionResult, VerifyEvalOutcome, evaluate_verify_mode};
+use action_eval::{detect_explicit_pack_overrides, pack_hints_for_action, parse_verify_fields};
+use corpus::load_corpus_citations;
+pub use feedback::{
+    FeedbackIngestSummary, FeedbackSample, FeedbackSignalKind, parse_feedback_signal_kind,
+    persist_hard_feedback, record_feedback_samples,
 };
 pub use ingest::{
     ContextDocumentInput, LoadedContextCorpus, affinity_key, ingest_documents, load_corpus,
@@ -163,7 +174,8 @@ async fn handle_search(
     let inline_docs = parse_inline_docs(obj.get("documents"))?;
     let match_mode = parse_match_mode(obj.get("matchMode"))?;
 
-    let corpus = if !inline_docs.is_empty() {
+    let has_inline = !inline_docs.is_empty();
+    let corpus = if has_inline {
         ingest_documents(
             scraper,
             tenant,
@@ -178,6 +190,11 @@ async fn handle_search(
     } else {
         load_corpus(scraper, tenant, &sreq.source_ids, sreq.as_of_ms).await?
     };
+    let citations = if has_inline {
+        Vec::new()
+    } else {
+        load_corpus_citations(scraper, tenant, sreq.as_of_ms).await
+    };
 
     let (mut learn, learn_warn) = load_learn_state_with_warning(scraper, tenant).await;
     let key = affinity_key(&sreq.query);
@@ -190,7 +207,8 @@ async fn handle_search(
         extra_warnings.push(w);
     }
     let report = cpu_task_keyed(key, move || {
-        let mut r = idx.search(&sreq, &conflicts, &clusters, vis, &mut learn);
+        let mut r =
+            idx.search_with_citations(&sreq, &conflicts, &clusters, &citations, vis, &mut learn);
         r.warnings.extend(extra_warnings);
         r
     })
@@ -211,7 +229,14 @@ async fn handle_pack(
     let inline_docs = parse_inline_docs(obj.get("documents"))?;
     let match_mode = parse_match_mode(obj.get("matchMode"))?;
 
-    let corpus = if !inline_docs.is_empty() {
+    let (selector_explicit, ordering_explicit) = detect_explicit_pack_overrides(obj);
+    let adapt_hints = PackAdaptHints {
+        task_kind: None,
+        selector_explicit,
+        ordering_explicit,
+    };
+    let has_inline = !inline_docs.is_empty();
+    let corpus = if has_inline {
         ingest_documents(
             scraper,
             tenant,
@@ -232,6 +257,11 @@ async fn handle_pack(
         )
         .await?
     };
+    let citations = if has_inline {
+        Vec::new()
+    } else {
+        load_corpus_citations(scraper, tenant, preq.search.as_of_ms).await
+    };
 
     let (mut learn, learn_warn) = load_learn_state_with_warning(scraper, tenant).await;
     let key = affinity_key(&preq.search.query);
@@ -245,10 +275,17 @@ async fn handle_pack(
     }
     let pack = cpu_task_keyed(key, move || {
         let t0 = Instant::now();
-        let mut report = idx.search(&preq.search, &conflicts, &clusters, vis, &mut learn);
+        let mut report = idx.search_with_citations(
+            &preq.search,
+            &conflicts,
+            &clusters,
+            &citations,
+            vis,
+            &mut learn,
+        );
         report.warnings.extend(extra_warnings);
         let search_us = t0.elapsed().as_micros() as u64;
-        compile_context_pack(&preq, &report, search_us)
+        compile_context_pack_adaptive(&preq, &report, search_us, adapt_hints)
     })
     .await?;
 
@@ -268,13 +305,39 @@ async fn handle_action(
     let areq = build_action_request(op, obj)?;
     let inline_docs = parse_inline_docs(obj.get("documents"))?;
     let match_mode = parse_match_mode(obj.get("matchMode"))?;
-    let outcome =
-        execute_action_with_budget(scraper, tenant, areq, inline_docs, match_mode, page_budget)
-            .await?;
-    Ok(json!({
+    let candidate_fields = parse_verify_fields(obj)?;
+    let (selector_explicit, ordering_explicit) = detect_explicit_pack_overrides(obj);
+    let adapt_hints = pack_hints_for_action(&areq, selector_explicit, ordering_explicit);
+    let res = execute_action_with_eval(
+        scraper,
+        tenant,
+        areq,
+        inline_docs,
+        match_mode,
+        page_budget,
+        candidate_fields,
+        adapt_hints,
+    )
+    .await?;
+    let mut payload = json!({
         "success": true,
-        "outcome": outcome,
-    }))
+        "outcome": res.outcome,
+    });
+    if let Value::Object(ref mut m) = payload {
+        if let Some(fv) = res.field_verification {
+            m.insert(
+                "fieldVerification".to_owned(),
+                serde_json::to_value(fv).unwrap_or(Value::Null),
+            );
+        }
+        if let Some(fs) = res.feedback_summary {
+            m.insert(
+                "feedbackSummary".to_owned(),
+                serde_json::to_value(fs).unwrap_or(Value::Null),
+            );
+        }
+    }
+    Ok(payload)
 }
 
 async fn handle_units(
@@ -467,6 +530,8 @@ async fn handle_learn(
         mutated = true;
     }
     let mut drift_triggered = false;
+    let mut feedback_rejected = false;
+    let mut feedback_skipped = false;
     if let Some(fb_val) = obj.get("feedback")
         && !fb_val.is_null()
     {
@@ -476,9 +541,30 @@ async fn handle_learn(
         let score = opt_f32_bounded(fb, "rawScore", 0.0, 1.0)?
             .ok_or_else(|| ApiError::invalid("missing required 'feedback.rawScore'"))?;
         let correct = opt_bool(fb, "groundedCorrect")?.unwrap_or(false);
-        let hard_gt = opt_bool(fb, "isHardGroundTruth")?.unwrap_or(false);
-        drift_triggered = state.observe_feedback(score, correct, hard_gt);
-        mutated = true;
+        let hard_gt = opt_bool(fb, "isHardGroundTruth")?;
+        let raw_kind = match fb.get("signalKind").or_else(|| fb.get("source")) {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => Some(s.as_str()),
+            Some(_) => {
+                return Err(ApiError::invalid("'feedback.signalKind' must be a string"));
+            }
+        };
+        let signal_kind = parse_feedback_signal_kind(raw_kind, hard_gt)?;
+        let summary = record_feedback_samples(
+            &mut state,
+            &[FeedbackSample {
+                raw_score: score,
+                grounded_correct: correct,
+                signal_kind,
+                reason: None,
+            }],
+        );
+        drift_triggered = summary.drift_triggered;
+        feedback_rejected = summary.rejected_weak_samples > 0;
+        feedback_skipped = summary.skipped_disabled_or_frozen > 0;
+        if summary.accepted_hard_samples > 0 {
+            mutated = true;
+        }
     }
     if mutated && scraper.store_ref().is_some() {
         save_learn_state(scraper, tenant, &state).await?;
@@ -486,6 +572,8 @@ async fn handle_learn(
     Ok(json!({
         "success": true,
         "driftTriggered": drift_triggered,
+        "weakSignalRejected": feedback_rejected,
+        "feedbackSkipped": feedback_skipped,
         "learn": {
             "version": state.version,
             "enabled": state.enabled,

@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use pagesift_api::{ApiError, ErrorCode};
 use pagesift_extract::context::{
-    ContextIndex, UnitBuildInput, extract_units_from_document, reconcile_resource_units,
+    ContextIndex, UnitBuildInput, extract_units_from_document, reconcile_cross_doc_batch,
+    reconcile_resource_units,
 };
 use pagesift_graph::context::{
     AssetKind, AssetSpecStamp, ContextDelta, IndexVisibility, KnowledgeUnit, MaintenanceMode,
@@ -347,7 +348,7 @@ pub async fn sync_source_context(
             let now = now_store_ms();
             let prev_spec_same = index.spec_stamp == target_spec_cpu;
             let mut updated_res_map: BTreeMap<String, Vec<KnowledgeUnit>> = BTreeMap::new();
-            let mut all_upserts: Vec<KnowledgeUnit> = Vec::new();
+            let mut reconfirmed_rks: BTreeSet<String> = BTreeSet::new();
             let mut reconfirmed_only: Vec<KnowledgeUnit> = Vec::new();
             let mut all_retired: Vec<KnowledgeUnit> = Vec::new();
             let mut all_transitions = Vec::new();
@@ -370,6 +371,7 @@ pub async fn sync_source_context(
                             match_mode,
                         );
                         seen_outcomes.push(outcome);
+                        reconfirmed_rks.insert(resource_key.clone());
                         updated_res_map.insert(resource_key, rec_out.live_units.clone());
                         reconfirmed_only.extend(rec_out.live_units);
                         all_transitions.extend(rec_out.transitions);
@@ -500,12 +502,26 @@ pub async fn sync_source_context(
                             match_mode,
                         );
                         seen_outcomes.push(outcome);
-                        updated_res_map
-                            .insert(rec.resource_key.clone(), rec_out.live_units.clone());
-                        all_upserts.extend(rec_out.live_units);
+                        updated_res_map.insert(rec.resource_key.clone(), rec_out.live_units);
                         all_retired.extend(rec_out.retired_units);
                         all_transitions.extend(rec_out.transitions);
                     }
+                }
+            }
+
+            // Cross-URL identity alignment across multi-document sync batches (migration, split, merge, ambiguity).
+            reconcile_cross_doc_batch(
+                &mut updated_res_map,
+                &mut all_retired,
+                &mut all_transitions,
+                now,
+                match_mode,
+            );
+
+            let mut all_upserts: Vec<KnowledgeUnit> = Vec::new();
+            for (rk, units) in &updated_res_map {
+                if !reconfirmed_rks.contains(rk) {
+                    all_upserts.extend(units.iter().cloned());
                 }
             }
 
@@ -550,8 +566,16 @@ pub async fn sync_source_context(
                         bytes,
                     )
                 } else {
-                    let retired_ids: Vec<String> =
-                        all_retired.iter().map(|u| u.unit_id.clone()).collect();
+                    let final_live_ids: BTreeSet<&str> = updated_res_map
+                        .values()
+                        .flatten()
+                        .map(|u| u.unit_id.as_str())
+                        .collect();
+                    let retired_ids: Vec<String> = all_retired
+                        .iter()
+                        .filter(|u| !final_live_ids.contains(u.unit_id.as_str()))
+                        .map(|u| u.unit_id.clone())
+                        .collect();
                     let idx_summary =
                         index.apply_updates(&all_upserts, &retired_ids, &target_spec_cpu);
                     let bytes = serde_json::to_vec(&index).map_err(|e| {

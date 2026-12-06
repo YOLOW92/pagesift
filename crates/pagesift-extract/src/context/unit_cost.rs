@@ -50,7 +50,7 @@ pub(crate) fn build_pruned_edges(
     edges
 }
 
-fn pair_cost(
+pub(crate) fn pair_cost(
     old_u: &KnowledgeUnit,
     new_u: &KnowledgeUnit,
     old_f: &LexicalFeatures,

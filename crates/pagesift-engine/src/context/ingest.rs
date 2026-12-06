@@ -7,7 +7,8 @@ use std::sync::Arc;
 use pagesift_api::types::Document;
 use pagesift_api::{ApiError, ErrorCode};
 use pagesift_extract::context::{
-    ContextIndex, UnitBuildInput, extract_units_from_document, reconcile_resource_units,
+    ContextIndex, UnitBuildInput, extract_units_from_document, reconcile_cross_doc_batch,
+    reconcile_resource_units,
 };
 use pagesift_graph::context::{AssetSpecStamp, ContextDelta, KnowledgeUnit, UnitMatchMode};
 use pagesift_graph::{
@@ -409,6 +410,15 @@ pub async fn ingest_documents(
             retired.extend(rec.retired_units);
             transitions.extend(rec.transitions);
         }
+
+        // Cross-URL identity alignment (migration, split, merge, ambiguity) across multi-document batches.
+        reconcile_cross_doc_batch(
+            &mut res_map,
+            &mut retired,
+            &mut transitions,
+            now,
+            match_mode,
+        );
 
         // Derive final `upserts` & `ret_ids` strictly from terminal `res_map` so duplicate URLs in a batch leave zero ghosts!
         let upserts: Vec<KnowledgeUnit> = res_map.values().flatten().cloned().collect();

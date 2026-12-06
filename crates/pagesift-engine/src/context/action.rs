@@ -1,31 +1,32 @@
 //! Goal-oriented 1.6 Context `Action`: reuses existing Context first, diagnoses gated coverage
 //! (Good–Turing / Chapman), and decides bounded Loop/Scrape acquisition via Howard VOI + 4D ShadowPrices.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::time::Instant;
 
 use pagesift_api::types::{Format, ScrapeOptions, SearchRequest};
 use pagesift_api::{ApiError, Engine, ErrorCode, PageBudget};
-use pagesift_extract::context::{ContextLearnState, compile_context_pack};
+use pagesift_extract::context::{FieldClaimInput, PackAdaptHints, compile_context_pack_adaptive};
 use pagesift_graph::context::{
-    AcquisitionStepRecord, ActionMode, ContextActionOutcome, ContextActionRequest,
-    ContextSearchReport, CoverageDiagnosis, InformationGap, StoppingReason, UnitMatchMode,
+    AcquisitionStepRecord, ActionMode, ContextActionOutcome, ContextActionRequest, InformationGap,
+    PackOrdering, PackSelector, StoppingReason, UnitMatchMode,
 };
 use pagesift_graph::{GraphOptions, normalize_resource_key};
-use pagesift_stat::Delta;
 use pagesift_stat::beta::Posterior;
-use pagesift_stat::coverage::{CoverageEstimate, chapman_capture_recapture, good_turing_unseen};
 use pagesift_stat::decide::{Cost, Resource, value_of_information};
 use pagesift_store::{DataSourceSpec, FreshnessPolicy, SyncBudget, now_store_ms};
 
+use crate::context::action_eval::{
+    ActionExecutionResult, compute_gap_utility, evaluate_corpus_and_gaps,
+    finalize_verify_and_feedback, pack_hints_for_action,
+};
 use crate::context::action_support::{empty_coverage, execute_changes_mode, url_permitted};
 pub use crate::context::action_support::{
     load_learn_state, load_learn_state_with_warning, save_learn_state, try_load_learn_state,
 };
+use crate::context::corpus::load_corpus_citations;
 use crate::context::ingest::{
-    ContextDocumentInput, LoadedContextCorpus, affinity_key, ingest_documents, load_corpus,
-    sync_source_context,
+    ContextDocumentInput, affinity_key, ingest_documents, load_corpus, sync_source_context,
 };
 use crate::engine::{ACTION_ALLOWED_HOSTS, Scraper, cpu_task_keyed};
 use crate::sync::SyncRunOptions;
@@ -56,11 +57,43 @@ pub async fn execute_action(
 pub async fn execute_action_with_budget(
     scraper: &Scraper,
     tenant: Option<&str>,
-    mut req: ContextActionRequest,
+    req: ContextActionRequest,
     inline_docs: Vec<ContextDocumentInput>,
     match_mode: UnitMatchMode,
     page_budget: Option<Arc<dyn PageBudget>>,
 ) -> Result<ContextActionOutcome, ApiError> {
+    let hints = pack_hints_for_action(
+        &req,
+        req.pack.selector != PackSelector::default(),
+        req.pack.ordering != PackOrdering::default(),
+    );
+    execute_action_with_eval(
+        scraper,
+        tenant,
+        req,
+        inline_docs,
+        match_mode,
+        page_budget,
+        Vec::new(),
+        hints,
+    )
+    .await
+    .map(|r| r.outcome)
+}
+
+/// Execute a goal-oriented [`ContextActionRequest`] with optional deterministic `ActionMode::Verify`
+/// field claims, adaptive pack hints, and automatic hard-ground-truth feedback persistence.
+#[allow(clippy::too_many_arguments)]
+pub async fn execute_action_with_eval(
+    scraper: &Scraper,
+    tenant: Option<&str>,
+    mut req: ContextActionRequest,
+    inline_docs: Vec<ContextDocumentInput>,
+    match_mode: UnitMatchMode,
+    page_budget: Option<Arc<dyn PageBudget>>,
+    candidate_fields: Vec<FieldClaimInput>,
+    adapt_hints: PackAdaptHints,
+) -> Result<ActionExecutionResult, ApiError> {
     // Mode `Watch`: ensure a persistent Loop source exists for `candidate_urls` without clobbering existing scope rules
     if req.mode == ActionMode::Watch && !req.candidate_urls.is_empty() {
         let store = scraper.store_ref().cloned().ok_or_else(|| {
@@ -68,20 +101,27 @@ pub async fn execute_action_with_budget(
         })?;
         for u in &req.candidate_urls {
             if !url_permitted(u, &req.allowed_hosts) {
-                return Ok(ContextActionOutcome {
-                    mode: req.mode,
-                    stopping_reason: StoppingReason::PermissionRestricted,
-                    reused_existing_context: false,
-                    coverage: empty_coverage(req.min_independent_sources, "permission_restricted"),
-                    gaps: vec![InformationGap {
-                        kind: "host_not_allowed".to_owned(),
-                        target: u.clone(),
-                        detail: "candidate URL scheme invalid or host outside allowedHosts"
-                            .to_owned(),
-                    }],
-                    acquisition_steps: Vec::new(),
-                    pack: None,
-                    deltas: Vec::new(),
+                return Ok(ActionExecutionResult {
+                    outcome: ContextActionOutcome {
+                        mode: req.mode,
+                        stopping_reason: StoppingReason::PermissionRestricted,
+                        reused_existing_context: false,
+                        coverage: empty_coverage(
+                            req.min_independent_sources,
+                            "permission_restricted",
+                        ),
+                        gaps: vec![InformationGap {
+                            kind: "host_not_allowed".to_owned(),
+                            target: u.clone(),
+                            detail: "candidate URL scheme invalid or host outside allowedHosts"
+                                .to_owned(),
+                        }],
+                        acquisition_steps: Vec::new(),
+                        pack: None,
+                        deltas: Vec::new(),
+                    },
+                    field_verification: None,
+                    feedback_summary: None,
                 });
             }
         }
@@ -157,12 +197,18 @@ pub async fn execute_action_with_budget(
 
     // Mode `Changes`: return unit-level deltas since `since_delta_seq` with retention-gap & ABA detection
     if req.mode == ActionMode::Changes {
-        return execute_changes_mode(scraper, tenant, &req).await;
+        return Ok(ActionExecutionResult {
+            outcome: execute_changes_mode(scraper, tenant, &req).await?,
+            field_verification: None,
+            feedback_summary: None,
+        });
     }
 
     // 1. Load existing Context (or ephemeral inline docs) and evaluate initial coverage BEFORE touching network!
     let (mut learn, learn_warn) = load_learn_state_with_warning(scraper, tenant).await;
-    let mut corpus = if !inline_docs.is_empty() {
+    let learn_healthy = learn_warn.is_none();
+    let has_inline_docs = !inline_docs.is_empty();
+    let mut corpus = if has_inline_docs {
         let persist = scraper.store_ref().is_some() && !req.pack.search.source_ids.is_empty();
         let sid = req
             .pack
@@ -183,13 +229,18 @@ pub async fn execute_action_with_budget(
         )
         .await?
     };
+    let mut citations = if has_inline_docs {
+        Vec::new()
+    } else {
+        load_corpus_citations(scraper, tenant, req.pack.search.as_of_ms).await
+    };
 
     let had_existing_units = !corpus.index.units.is_empty();
     let closed_scope = !req.allow_external_search
         && (!req.pack.search.source_ids.is_empty() || had_existing_units);
 
     let (mut report, mut search_us, mut cov, mut gaps) =
-        evaluate_corpus_and_gaps(&corpus, &req, closed_scope, &mut learn).await?;
+        evaluate_corpus_and_gaps(&corpus, &citations, &req, closed_scope, &mut learn).await?;
     let reused_existing_context = !report.hits.is_empty();
 
     let mut steps: Vec<AcquisitionStepRecord> = Vec::new();
@@ -415,7 +466,10 @@ pub async fn execute_action_with_budget(
                     extra_warnings.push(w.clone());
                 }
             }
-            let eval = evaluate_corpus_and_gaps(&corpus, &req, closed_scope, &mut learn).await?;
+            citations = load_corpus_citations(scraper, tenant, req.pack.search.as_of_ms).await;
+            let eval =
+                evaluate_corpus_and_gaps(&corpus, &citations, &req, closed_scope, &mut learn)
+                    .await?;
             report = eval.0;
             search_us = eval.1;
             cov = eval.2;
@@ -726,7 +780,9 @@ pub async fn execute_action_with_budget(
                 }
             }
 
-            let eval = evaluate_corpus_and_gaps(&corpus, &req, closed_scope, &mut learn).await?;
+            let eval =
+                evaluate_corpus_and_gaps(&corpus, &citations, &req, closed_scope, &mut learn)
+                    .await?;
             report = eval.0;
             search_us = eval.1;
             cov = eval.2;
@@ -743,213 +799,49 @@ pub async fn execute_action_with_budget(
         gaps.extend(action_gaps);
     }
 
-    // 3. Compile final constrained ContextPack on the resident CPU pool
+    // 3. Compile final constrained ContextPack on the resident CPU pool (honoring adaptive hints)
     for w in extra_warnings {
         if !report.warnings.contains(&w) {
             report.warnings.push(w);
         }
     }
     let pack_req = req.pack.clone();
+    let report_for_pack = report.clone();
     let key = affinity_key(&pack_req.search.query);
-    let pack = cpu_task_keyed(key, move || {
-        compile_context_pack(&pack_req, &report, search_us)
-    })
+    let mut pack_opt = Some(
+        cpu_task_keyed(key, move || {
+            compile_context_pack_adaptive(&pack_req, &report_for_pack, search_us, adapt_hints)
+        })
+        .await?,
+    );
+
+    // 4. Thin delegation to `action_eval` for `ActionMode::Verify` field checks & hard-GT learning
+    let verify_eval = finalize_verify_and_feedback(
+        scraper,
+        tenant,
+        &req,
+        &report,
+        &candidate_fields,
+        learn_healthy,
+        &mut gaps,
+        &mut stopping_reason,
+        &mut pack_opt,
+        &mut learn,
+    )
     .await?;
 
-    Ok(ContextActionOutcome {
-        mode: req.mode,
-        stopping_reason,
-        reused_existing_context,
-        coverage: cov,
-        gaps,
-        acquisition_steps: steps,
-        pack: Some(pack),
-        deltas,
+    Ok(ActionExecutionResult {
+        outcome: ContextActionOutcome {
+            mode: req.mode,
+            stopping_reason,
+            reused_existing_context,
+            coverage: cov,
+            gaps,
+            acquisition_steps: steps,
+            pack: pack_opt,
+            deltas,
+        },
+        field_verification: verify_eval.field_report,
+        feedback_summary: verify_eval.feedback_summary,
     })
-}
-
-async fn evaluate_corpus_and_gaps(
-    corpus: &LoadedContextCorpus,
-    req: &ContextActionRequest,
-    closed_scope: bool,
-    learn: &mut ContextLearnState,
-) -> Result<
-    (
-        ContextSearchReport,
-        u64,
-        CoverageDiagnosis,
-        Vec<InformationGap>,
-    ),
-    ApiError,
-> {
-    // O(1) `Arc::clone` — zero deep copy of `ContextIndex` across worker threads!
-    let idx = corpus.index.clone();
-    let conflicts = corpus.conflicts.clone();
-    let clusters = corpus.fact_clusters.clone();
-    let vis = corpus.visibilities.clone();
-    let sreq = req.pack.search.clone();
-    let mut learn_clone = learn.clone();
-    let min_indep = req.min_independent_sources;
-    let max_stale = req.max_staleness_ms;
-    let now = now_store_ms();
-
-    let key = affinity_key(&sreq.query);
-    let (report, elapsed_us, cov, gaps, learn_after) = cpu_task_keyed(key, move || {
-        let t0 = Instant::now();
-        let rep = idx.search(&sreq, &conflicts, &clusters, vis, &mut learn_clone);
-        let elapsed_us = t0.elapsed().as_micros() as u64;
-
-        // Evaluate required field coverage
-        let req_fields = &sreq.required_fields;
-        let mut missing_fields = Vec::new();
-        for f in req_fields {
-            let low = f.to_ascii_lowercase();
-            let covered = rep.hits.iter().any(|h| {
-                h.unit.status.is_verified_active()
-                    && (h
-                        .unit
-                        .evidence_spans
-                        .iter()
-                        .any(|ev| ev.field_path.to_ascii_lowercase().contains(&low))
-                        || h.unit.text.to_ascii_lowercase().contains(&low))
-            });
-            if !covered {
-                missing_fields.push(f.clone());
-            }
-        }
-        let field_cov = if req_fields.is_empty() {
-            if rep.hits.is_empty() { 0.0 } else { 1.0 }
-        } else {
-            ((req_fields.len() - missing_fields.len()) as f32 / req_fields.len() as f32)
-                .clamp(0.0, 1.0)
-        };
-
-        // Gated Good–Turing over independent origin roots & Chapman dual-strategy overlap
-        let mut root_counts: BTreeMap<&str, u64> = BTreeMap::new();
-        let mut n_lex = 0u64;
-        let mut n_sketch = 0u64;
-        let mut n_both = 0u64;
-        for h in &rep.hits {
-            if h.unit.origin_independent {
-                *root_counts.entry(h.unit.origin_root.as_str()).or_insert(0) += 1;
-            }
-            let has_lex = h
-                .matched_strategies
-                .iter()
-                .any(|s| s == "lexical_bm25" || s == "exact_symbol");
-            let has_sk = h.matched_strategies.iter().any(|s| s == "semantic_sketch");
-            if has_lex {
-                n_lex += 1;
-            }
-            if has_sk {
-                n_sketch += 1;
-            }
-            if has_lex && has_sk {
-                n_both += 1;
-            }
-        }
-        let counts_vec: Vec<u64> = root_counts.values().copied().collect();
-        let gt = good_turing_unseen(closed_scope, &counts_vec, None, Delta::DEFAULT);
-        // Retriever correlation diagnostic: Jaccard overlap ratio between lexical & sketch arms
-        let arm_union = (n_lex + n_sketch).saturating_sub(n_both);
-        let corr = if arm_union == 0 {
-            1.0
-        } else {
-            n_both as f64 / arm_union as f64
-        };
-        let cr =
-            chapman_capture_recapture(closed_scope, n_lex, n_sketch, n_both, corr, Delta::DEFAULT);
-
-        let (estimable, gt_pt, gt_hi, not_est_reason) = match gt {
-            CoverageEstimate::Estimable { point, ci_high, .. } => {
-                (true, Some(point), Some(ci_high), None)
-            }
-            CoverageEstimate::NotEstimable { reason } => {
-                (false, None, None, Some(reason.to_owned()))
-            }
-        };
-
-        let cov = CoverageDiagnosis {
-            term_coverage: rep.dimensions.coverage,
-            required_field_coverage: field_cov,
-            independent_sources_observed: rep.independent_source_count,
-            min_independent_sources_required: min_indep,
-            estimable,
-            good_turing_unseen: gt_pt,
-            good_turing_ci_high: gt_hi,
-            capture_recapture_total: cr.point(),
-            not_estimable_reason: not_est_reason,
-        };
-
-        let mut gaps = Vec::new();
-        if rep.hits.is_empty() {
-            gaps.push(InformationGap {
-                kind: "no_matching_units".to_owned(),
-                target: sreq.query.clone(),
-                detail: "no verified knowledge units matched query".to_owned(),
-            });
-        // [策略] 查询核心词覆盖率低于 75% 时报告词面覆盖缺口
-        } else if rep.dimensions.coverage < 0.75 {
-            gaps.push(InformationGap {
-                kind: "partial_query_coverage".to_owned(),
-                target: sreq.query.clone(),
-                detail: format!("query term coverage {:.2} < 0.75", rep.dimensions.coverage),
-            });
-        }
-        for mf in missing_fields {
-            gaps.push(InformationGap {
-                kind: "missing_required_field".to_owned(),
-                target: mf,
-                detail: "required field lacks verified unit evidence".to_owned(),
-            });
-        }
-        if rep.independent_source_count < min_indep {
-            gaps.push(InformationGap {
-                kind: "insufficient_independent_sources".to_owned(),
-                target: format!(
-                    "observed={},required={min_indep}",
-                    rep.independent_source_count
-                ),
-                detail: "independent origin roots below threshold".to_owned(),
-            });
-        }
-        if let Some(stale_limit) = max_stale {
-            let any_stale = rep.hits.is_empty()
-                || rep
-                    .hits
-                    .iter()
-                    .any(|h| now.saturating_sub(h.unit.observed_at_ms) > stale_limit);
-            if any_stale {
-                gaps.push(InformationGap {
-                    kind: "stale_evidence".to_owned(),
-                    target: format!("maxStalenessMs={stale_limit}"),
-                    detail: "existing units exceed requested freshness window".to_owned(),
-                });
-            }
-        }
-
-        (rep, elapsed_us, cov, gaps, learn_clone)
-    })
-    .await?;
-
-    *learn = learn_after;
-    Ok((report, elapsed_us, cov, gaps))
-}
-
-fn compute_gap_utility(gaps: &[InformationGap], req: &ContextActionRequest) -> f64 {
-    if gaps.is_empty() {
-        return 0.0;
-    }
-    let mut u = 0.0f64;
-    for g in gaps {
-        u += match g.kind.as_str() {
-            "no_matching_units" | "missing_required_field" => 1.0,
-            "insufficient_independent_sources" | "stale_evidence" => 0.85, // [策略] 独立信源不足或陈旧证据效用权重 0.85
-            _ => 0.45, // [策略] 一般词面覆盖不足效用权重 0.45
-        };
-    }
-    if req.mode == ActionMode::Verify {
-        u *= 1.5; // [策略] Verify 核验模式提升信息价值权重 1.5 倍防止过早停止
-    }
-    u
 }

@@ -11,9 +11,11 @@ use pagesift_graph::context::{
 
 use crate::context::tokenize_unified::{LexicalFeatures, analyze_text};
 use crate::context::unit_cost::{build_pruned_edges, has_entity_conflict};
+use crate::context::unit_cross_doc::reconcile_long_range_overflow;
 use crate::context::unit_uot_plan::{
     AMBIGUITY_RUNNER_UP_RATIO, inherit_rewritten, mark_ambiguous_unit, run_chunked_bounded_uot,
 };
+use crate::context::uot::MAX_UOT_NODES;
 
 #[derive(Clone, Copy)]
 enum UniqueSlot {
@@ -310,6 +312,22 @@ fn reconcile_verified_content(
                     &mut retired_units,
                     &mut transitions,
                 );
+                if rem_old.len() > MAX_UOT_NODES || rem_new.len() > MAX_UOT_NODES {
+                    reconcile_long_range_overflow(
+                        prev_live,
+                        &mut fresh,
+                        &rem_old,
+                        &rem_new,
+                        &old_feats,
+                        &new_feats,
+                        now_ms,
+                        &mut old_matched,
+                        &mut new_matched,
+                        &mut retired_units,
+                        &mut transitions,
+                        false,
+                    );
+                }
             }
         }
     }
@@ -485,13 +503,27 @@ fn run_greedy_dice(
         }
     }
 
+    let amb_new_indices: BTreeSet<usize> = ambiguous_new.keys().map(|&ni| rem_new[ni]).collect();
+    let mut claimed_batch_ids: BTreeSet<String> = fresh
+        .iter()
+        .enumerate()
+        .filter(|(idx, _)| !amb_new_indices.contains(idx))
+        .map(|(_, u)| u.unit_id.clone())
+        .collect();
     for (new_idx, cands) in ambiguous_new {
         let nj = rem_new[new_idx];
         if new_matched[nj] {
             continue;
         }
         new_matched[nj] = true;
-        mark_ambiguous_unit(prev_live, &mut fresh[nj], rem_old, &cands, transitions);
+        mark_ambiguous_unit(
+            prev_live,
+            &mut fresh[nj],
+            rem_old,
+            &cands,
+            &mut claimed_batch_ids,
+            transitions,
+        );
     }
 
     let mut used_new: BTreeSet<usize> = BTreeSet::new();

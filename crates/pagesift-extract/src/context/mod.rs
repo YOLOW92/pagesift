@@ -3,24 +3,46 @@
 
 pub mod calib;
 pub mod dpp;
+pub mod field_verify;
+mod field_verify_parse;
+pub mod hybrid_retrieval;
 mod index_maint;
 pub mod pack;
+pub mod pack_adapt;
 mod pack_select;
 pub mod search;
 pub(crate) mod temporal_eval;
 pub mod tokenize_unified;
 pub(crate) mod unit_cost;
+pub mod unit_cross_doc;
 pub mod unit_match;
 pub mod unit_scan;
 mod unit_uot_plan;
 pub mod uot;
 
 pub use calib::{ContextLearnState, DriftGuardKind};
-pub use pack::compile_context_pack;
+pub use field_verify::{
+    FieldClaimInput, FieldFormatKind, FieldVerificationReport, FieldVerificationStatus,
+    VerifiedFieldResult, verify_field_claim, verify_fields_against_report,
+    verify_fields_against_units,
+};
+pub use hybrid_retrieval::{
+    HybridFusionWeights, QueryIntent, classify_query_intent, expand_citations_two_hop,
+    weights_for_intent,
+};
+pub use pack::{compile_context_pack, compile_context_pack_adaptive};
+pub use pack_adapt::{PackAdaptDecision, PackAdaptHints, PackTaskKind, adapt_pack_strategy};
 pub use search::{ContextIndex, IndexUpdateSummary};
 pub use tokenize_unified::{LexicalFeatures, analyze_text, lexical_jaccard, sketch_similarity};
+pub use unit_cross_doc::{
+    CrossDocReconcileStats, compute_unit_simhash, reconcile_cross_doc_batch,
+    simhash_hamming_distance, simhash_similarity,
+};
 pub use unit_match::{ReconciledUnits, reconcile_resource_units};
 pub use unit_scan::{UnitBuildInput, extract_units_from_document};
+
+#[cfg(test)]
+mod deep_tests;
 
 #[cfg(test)]
 mod tests {

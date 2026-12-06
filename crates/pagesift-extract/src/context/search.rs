@@ -7,10 +7,13 @@ use pagesift_graph::context::{
     ContextSearchRequest, IndexVisibility, KnowledgeUnit, MaintenanceMode, SearchDimensionScores,
     ValidityStatus,
 };
-use pagesift_graph::{ConflictRecord, EvidenceSpan, FactCluster};
+use pagesift_graph::{CitationEdge, ConflictRecord, EvidenceSpan, FactCluster};
 use serde::{Deserialize, Serialize};
 
 use crate::context::calib::ContextLearnState;
+use crate::context::hybrid_retrieval::{
+    classify_query_intent, count_entity_anchor_matches, expand_citations_two_hop,
+};
 use crate::context::temporal_eval::{
     canonical_origin_root, compute_unit_support, evaluate_validity, extract_query_years,
     freshness_score_for_validity, is_genuine_independent_conflict,
@@ -66,10 +69,25 @@ impl ContextIndex {
         visibilities: Vec<IndexVisibility>,
         learn: &mut ContextLearnState,
     ) -> ContextSearchReport {
+        self.search_with_citations(req, conflicts, fact_clusters, &[], visibilities, learn)
+    }
+
+    /// Execute adaptive multi-dimensional retrieval with dynamic query-intent fusion weights
+    /// and bounded 2-hop [`CitationEdge`] graph expansion recall.
+    pub fn search_with_citations(
+        &self,
+        req: &ContextSearchRequest,
+        conflicts: &[ConflictRecord],
+        fact_clusters: &[FactCluster],
+        citations: &[CitationEdge],
+        visibilities: Vec<IndexVisibility>,
+        learn: &mut ContextLearnState,
+    ) -> ContextSearchReport {
         let q_analysis = analyze_query(&req.query);
         let q_feat = &q_analysis.features;
         let q_concepts = &q_analysis.lexical_concepts;
         let q_years = extract_query_years(&q_feat.entity_anchors);
+        let fusion = classify_query_intent(req, q_feat, &q_years, q_concepts.len());
 
         // Deduplicate query symbols that are purely camelCase spellings of an existing lexical concept
         // so `overall_cov` denominator never double-counts a single token like `BurstRps`!
@@ -120,6 +138,7 @@ impl ContextIndex {
         if req.enable_semantic_sketch {
             strategies_used.push("semantic_sketch".to_owned());
         }
+        strategies_used.push(fusion.intent.strategy_tag().to_owned());
         strategies_used.push("evidence_and_lineage".to_owned());
 
         struct ConceptPostings<'a> {
@@ -276,15 +295,21 @@ impl ContextIndex {
                 }
             }
             if sym_hits > 0 {
-                // [策略] 每个精确代码/参数符号命中叠加 3.0 BM25 等效分，保证精确 API 查询不被泛化高频词淹没
-                bm25 += 3.0 * (sym_hits as f32);
+                // [策略] 按查询意图动态放大精确代码/参数符号命中等效分，避免精确 API 查询被泛化高频词淹没
+                bm25 += fusion.symbol_bm25_boost * (sym_hits as f32);
                 strat_mask |= STRAT_SYMBOL;
             }
 
             if struct_hits > 0 {
-                // [策略] 标题路径或表头列名命中按每词 +1.25 加权
-                bm25 += 1.25 * (struct_hits as f32);
+                // [策略] 按查询意图对标题路径或表头列名命中动态加权
+                bm25 += fusion.structure_bm25_boost * (struct_hits as f32);
                 strat_mask |= STRAT_STRUCTURE;
+            }
+
+            let anchor_hits =
+                count_entity_anchor_matches(&q_feat.entity_anchors, &u.entity_anchors);
+            if anchor_hits > 0 {
+                bm25 += fusion.entity_anchor_boost * (anchor_hits as f32);
             }
 
             let sk_sim = if req.enable_semantic_sketch {
@@ -349,16 +374,19 @@ impl ContextIndex {
                     0.5
                 };
                 let relevance = if req.enable_semantic_sketch {
-                    // [推导] 相关性分融合：0.80 词法/符号/结构分 + 0.20 特征草图分
-                    (0.80 * norm_lex + 0.20 * r.sk_sim).clamp(0.0, 1.0)
+                    // [推导] 按查询意图动态融合词法/符号/结构通道与语义草图通道
+                    let alpha = fusion.lex_vs_sketch_alpha;
+                    (alpha * norm_lex + (1.0 - alpha) * r.sk_sim).clamp(0.0, 1.0)
                 } else {
                     norm_lex
                 };
-                // [推导] 排序综合权重：0.45 相关性 + 0.20 证据接地支持度 + 0.20 时间有效性 + 0.15 信源独立性
-                let raw_rank = 0.45 * relevance
-                    + 0.20 * r.support
-                    + 0.20 * r.freshness_validity
-                    + 0.15 * r.source_indep;
+                // [推导] 按查询意图自适应四维排序加权（相关性 / 证据支持 / 时间有效性 / 信源独立性）
+                let raw_rank = fusion.fuse_rank_score(
+                    relevance,
+                    r.support,
+                    r.freshness_validity,
+                    r.source_indep,
+                );
                 (raw_rank, relevance, r)
             })
             .collect();
@@ -428,6 +456,44 @@ impl ContextIndex {
                 matched_strategies: matched_strats,
                 conflict_counterpart: false,
             });
+        }
+
+        // Bounded 2-hop citation-graph recall over `CitationEdge`s when citation topology is supplied.
+        // Strictly honors `limit` on non-conflict hits via rank-ordered merge + truncation.
+        if !citations.is_empty() && !hits.is_empty() {
+            // [策略] 2 跳引文扩展候选上限取 limit/2（上限 8）；limit=1 时不扩展，始终严守 <= limit
+            let max_expanded = (limit / 2).min(8);
+            if max_expanded > 0 {
+                let (cit_hits, cit_learn) = expand_citations_two_hop(
+                    self,
+                    req,
+                    q_feat,
+                    &q_years,
+                    citations,
+                    &hits,
+                    &fusion,
+                    learn,
+                    max_expanded,
+                );
+                if !cit_hits.is_empty() {
+                    any_learn_applied |= cit_learn;
+                    hits.extend(cit_hits);
+                    hits.sort_by(|a, b| {
+                        b.rank_score
+                            .total_cmp(&a.rank_score)
+                            .then_with(|| a.unit.unit_id.cmp(&b.unit.unit_id))
+                    });
+                    hits.truncate(limit);
+                    let kept_cit = hits.iter().any(|h| {
+                        h.matched_strategies
+                            .iter()
+                            .any(|s| s == "citation_graph_hop1" || s == "citation_graph_hop2")
+                    });
+                    if kept_cit {
+                        strategies_used.push("citation_graph_2hop".to_owned());
+                    }
+                }
+            }
         }
 
         // Co-retrieve genuine independent conflict counterparts (strictly enforcing `as_of_ms`,
