@@ -8,8 +8,9 @@ use std::time::Instant;
 
 use pagesift_api::{ApiError, ErrorCode, PageBudget};
 use pagesift_extract::resolve::{
-    ResolveLearnState, build_conclusion_record, plan_counter_probes, run_local_counter_probes,
-    verify_answer_deterministic,
+    ResolveLearnState, build_conclusion_record, compute_adaptive_counter_depth,
+    finalize_counter_audit_coverage, generate_discriminating_hypothesis_probes,
+    plan_counter_probes, run_local_counter_probes, verify_answer_deterministic,
 };
 use pagesift_graph::context::{
     ActionMode, ContextActionRequest, ContextPackRequest, ContextSearchRequest, UnitMatchMode,
@@ -30,6 +31,9 @@ use crate::context::ingest::{
 };
 use crate::engine::{Scraper, cpu_task_keyed};
 use crate::resolve::load_resolve_learn_state_with_warning;
+use crate::resolve::ocr_verify::{
+    annotate_ocr_reverified_metadata, run_pipeline_ocr_reverification,
+};
 
 // [策略] Resolve 补采动作先验期望发现率 alpha=3.0, beta=2.0 (均值 0.60)
 const GAP_ACQ_PRIOR_ALPHA: f64 = 3.0;
@@ -46,8 +50,6 @@ const HYBRID_MAX_EVIDENCE_PER_CLAIM: usize = 4;
 const HYBRID_EXCERPT_LIMIT: usize = 600;
 // [策略] HybridAssisted LLM 单次判定最大生成 token 数 256
 const HYBRID_MAX_TOKENS: u32 = 256;
-// [策略] Counter 网络反证最多执行前 2 个最高优先级探针，控制尾延迟与成本
-const MAX_COUNTER_NET_PROBES: usize = 2;
 
 /// Execute a full Resolve check (`Check` + optional `HybridAssisted` + optional bounded `Gap`
 /// resolution + optional `Counter` probing + optional atomic persistence).
@@ -55,7 +57,7 @@ pub async fn execute_check_with_budget(
     scraper: &Scraper,
     tenant: Option<&str>,
     req: ResolveCheckRequest,
-    inline_docs: Vec<ContextDocumentInput>,
+    mut inline_docs: Vec<ContextDocumentInput>,
     page_budget: Option<Arc<dyn PageBudget>>,
 ) -> Result<ResolveCheckOutcome, ApiError> {
     let t0 = Instant::now();
@@ -256,23 +258,146 @@ pub async fn execute_check_with_budget(
         };
     }
 
-    // 5. Active Counter-Evidence search & coverage audit (absence of counter-evidence is NOT proof!)
+    // 4b. Bounded scanned-PDF BudgetedOcr reverification (honors page_budget, ACTION_ALLOWED_HOSTS,
+    // tenant owner, active_budget(), R4 GPU guard, req.persist, and historical as_of_ms!)
+    let ocr_out = run_pipeline_ocr_reverification(
+        scraper,
+        tenant,
+        &req,
+        &conclusion,
+        &corpus,
+        &inline_docs,
+        budget_left,
+        page_budget.clone(),
+    )
+    .await;
+    warnings.extend(ocr_out.warnings);
+    if ocr_out.requests_spent > 0 {
+        network_requests_used = network_requests_used.saturating_add(ocr_out.requests_spent);
+        budget_left = budget_left.saturating_sub(ocr_out.requests_spent.min(budget_left));
+    }
+    if ocr_out.ocr_reverified && !ocr_out.updated_docs.is_empty() {
+        let should_persist_ocr = req.persist
+            && req.as_of_ms.is_none()
+            && inline_docs.is_empty()
+            && scraper.store_ref().is_some()
+            && !req.source_ids.is_empty();
+        if should_persist_ocr {
+            let sid = req.source_ids[0].as_str();
+            match ingest_documents(
+                scraper,
+                tenant,
+                sid,
+                ocr_out.updated_docs,
+                UnitMatchMode::BoundedUot,
+                None,
+                true,
+            )
+            .await
+            {
+                Ok(_) => {
+                    corpus = load_resolve_corpus(scraper, tenant, &req, &inline_docs).await?;
+                }
+                Err(e) => {
+                    warnings.push(format!("ocr_reverify_ingest_failed:{sid}:{}", e.message));
+                }
+            }
+        } else if !inline_docs.is_empty() {
+            for updated in ocr_out.updated_docs {
+                if let Some(slot) = inline_docs.iter_mut().find(|d| d.url == updated.url) {
+                    *slot = updated;
+                } else {
+                    inline_docs.push(updated);
+                }
+            }
+            corpus = load_resolve_corpus(scraper, tenant, &req, &inline_docs).await?;
+        } else {
+            // Non-persistent or historical `as_of_ms` check: merge ephemeral OCR units into in-memory
+            // corpus WITHOUT mutating persistent ContextStore!
+            let sid = req
+                .source_ids
+                .first()
+                .map(String::as_str)
+                .unwrap_or("ephemeral_ocr");
+            match ingest_documents(
+                scraper,
+                tenant,
+                sid,
+                ocr_out.updated_docs,
+                UnitMatchMode::BoundedUot,
+                None,
+                false,
+            )
+            .await
+            {
+                Ok((ocr_corpus, _)) => {
+                    let new_units: Vec<_> = ocr_corpus.index.units.values().cloned().collect();
+                    Arc::make_mut(&mut corpus.index).apply_updates(
+                        &new_units,
+                        &[],
+                        &Default::default(),
+                    );
+                }
+                Err(e) => {
+                    warnings.push(format!(
+                        "ocr_reverify_ephemeral_ingest_failed:{sid}:{}",
+                        e.message
+                    ));
+                }
+            }
+        }
+        conclusion = run_deterministic_check(&req, &corpus, &mut learn, now_store_ms()).await?;
+        annotate_ocr_reverified_metadata(&mut conclusion, &ocr_out.reverified_urls);
+        stopping_reason = initial_stopping_reason(&conclusion, &req);
+    }
+
+    // 5. Adaptive Counter-Evidence search & coverage audit (absence of counter-evidence is NOT proof!)
     if req.enable_counter_search {
-        let plans = plan_counter_probes(&conclusion, &learn);
+        let mut plans = plan_counter_probes(&conclusion, &learn);
+        let depth = compute_adaptive_counter_depth(
+            &conclusion,
+            &learn,
+            budget_left,
+            req.allow_network_acquisition,
+            req.allow_external_search,
+        );
         let mut counter_blocked = Vec::new();
         let mut counter_failures = Vec::new();
         let mut counter_net_reqs = 0usize;
+        let mut net_probes_executed = 0usize;
 
-        if req.allow_network_acquisition
-            && req.allow_external_search
-            && budget_left > 0
-            && !plans.is_empty()
-        {
+        // First run local probes over the current corpus so surfaced competing hypotheses can guide
+        // discriminating network queries before spending network budget.
+        let mut audit = run_bounded_local_counter_probes(
+            &mut conclusion,
+            &plans,
+            depth.target_local_probes,
+            &corpus.index,
+            req.as_of_ms,
+            req.include_unverified,
+        );
+
+        // Append discriminating queries for surfaced competing hypotheses when allocated slots exist.
+        if !audit.competing_hypotheses.is_empty() && depth.discriminating_probe_slots > 0 {
+            let discrim = generate_discriminating_hypothesis_probes(
+                &conclusion,
+                &audit.competing_hypotheses,
+                depth.discriminating_probe_slots,
+            );
+            for dp in discrim {
+                if !plans.iter().any(|p| p.probe_id == dp.probe_id) {
+                    plans.insert(0, dp);
+                }
+            }
+        }
+
+        if depth.target_network_probes > 0 && budget_left > 0 && !plans.is_empty() {
             let mut acquired_counter = false;
-            for plan in plans.iter().take(MAX_COUNTER_NET_PROBES) {
+            for plan in plans.iter().take(depth.target_network_probes) {
                 if budget_left == 0 {
                     break;
                 }
+                net_probes_executed += 1;
                 let action_req = build_gap_action_request(&req, &plan.query, Vec::new(), 1);
                 match execute_action_with_budget(
                     scraper,
@@ -309,16 +434,17 @@ pub async fn execute_check_with_budget(
             }
             if acquired_counter {
                 corpus = load_resolve_corpus(scraper, tenant, &req, &inline_docs).await?;
+                audit = run_bounded_local_counter_probes(
+                    &mut conclusion,
+                    &plans,
+                    depth.target_local_probes.max(net_probes_executed),
+                    &corpus.index,
+                    req.as_of_ms,
+                    req.include_unverified,
+                );
             }
         }
 
-        let mut audit = run_local_counter_probes(
-            &mut conclusion,
-            &plans,
-            &corpus.index,
-            req.as_of_ms,
-            req.include_unverified,
-        );
         if counter_net_reqs > 0 {
             for res in &mut audit.probe_results {
                 if res.executed {
@@ -329,6 +455,7 @@ pub async fn execute_check_with_budget(
         }
         audit.blocked_targets.extend(counter_blocked);
         audit.search_failures.extend(counter_failures);
+        finalize_counter_audit_coverage(&mut audit, &depth, net_probes_executed);
         conclusion.counter_audit = Some(audit);
     }
 
@@ -704,6 +831,43 @@ async fn apply_hybrid_assisted_judge(
         );
     }
     llm_calls
+}
+
+pub(crate) fn run_bounded_local_counter_probes(
+    conclusion: &mut ConclusionRecord,
+    plans: &[pagesift_graph::resolve::CounterProbePlan],
+    local_cap: usize,
+    index: &pagesift_extract::context::ContextIndex,
+    as_of_ms: Option<u64>,
+    include_unverified: bool,
+) -> pagesift_graph::resolve::CounterSearchAudit {
+    let cap = local_cap.min(plans.len());
+    let mut audit = run_local_counter_probes(
+        conclusion,
+        &plans[..cap],
+        index,
+        as_of_ms,
+        include_unverified,
+    );
+    if plans.len() > cap {
+        audit.probes_planned = plans.len();
+        for skipped in &plans[cap..] {
+            audit
+                .probe_results
+                .push(pagesift_graph::resolve::CounterProbeResult {
+                    probe_id: skipped.probe_id.clone(),
+                    kind: skipped.kind,
+                    claim_id: skipped.claim_id.clone(),
+                    query: skipped.query.clone(),
+                    executed: false,
+                    searched_local_units: 0,
+                    searched_network_requests: 0,
+                    counter_evidence_found: 0,
+                    note: "skipped_by_adaptive_local_depth".to_owned(),
+                });
+        }
+    }
+    audit
 }
 
 pub(crate) fn map_resolve_store_error(err: pagesift_store::Error) -> ApiError {

@@ -26,6 +26,38 @@ const MAX_BUCKET_SAMPLES: usize = 256;
 const MAX_LEARN_BUCKETS: usize = 64;
 // [策略] Page-Hinkley 漂移检测分辨幅度 0.20（命中率下降 20 个百分点触发回退）
 const RESOLVE_DRIFT_RESOLUTION: f64 = 0.20;
+// [策略] 分域校准概率放行 Brier 上限 0.245（严格优于 0.25 无信息抛硬币基线）
+pub const MAX_ALLOWED_CALIB_BRIER: f64 = 0.245;
+// [策略] 分域校准概率放行 ECE（期望校准误差）上限 0.15
+pub const MAX_ALLOWED_CALIB_ECE: f64 = 0.15;
+
+/// Empirical Brier/ECE calibration health snapshot for one `(domain, claim_kind)` bucket.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalibrationQuality {
+    pub domain_bucket: String,
+    pub sample_count: usize,
+    pub brier_score: f64,
+    pub ece: f64,
+    pub bin_count: usize,
+    pub passed: bool,
+}
+
+/// Result of [`ResolveLearnState::predict`] including Brier/ECE validation metadata and abstain reason.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalibratedPrediction {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub probability: Option<f32>,
+    pub domain_bucket: String,
+    pub sample_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brier_score: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ece: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub abstain_reason: Option<String>,
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -83,6 +115,29 @@ impl ResolveCalibBucket {
         false
     }
 
+    fn evaluate_quality(&mut self, domain_bucket: &str) -> Option<CalibrationQuality> {
+        let valid_n = self.scores.len().min(self.outcomes.len());
+        if valid_n < MIN_RESOLVE_CALIB_SAMPLES {
+            return None;
+        }
+        let scores = &self.scores[..valid_n];
+        let outcomes = &self.outcomes[..valid_n];
+        let oof_preds = stratified_two_fold_isotonic_oof(scores, outcomes);
+        let (brier_score, bins, ece) = evaluate_calibration_metrics(&oof_preds, outcomes)?;
+        let passed = brier_score.is_finite()
+            && ece.is_finite()
+            && brier_score <= MAX_ALLOWED_CALIB_BRIER
+            && ece <= MAX_ALLOWED_CALIB_ECE;
+        Some(CalibrationQuality {
+            domain_bucket: domain_bucket.to_owned(),
+            sample_count: valid_n,
+            brier_score,
+            ece,
+            bin_count: bins.len(),
+            passed,
+        })
+    }
+
     fn predict(&mut self, raw_score: f32) -> Option<f32> {
         let valid_n = self.scores.len().min(self.outcomes.len());
         if valid_n < MIN_RESOLVE_CALIB_SAMPLES || !raw_score.is_finite() {
@@ -105,6 +160,51 @@ impl ResolveCalibBucket {
             None
         }
     }
+}
+
+/// Stratified 2-fold out-of-fold Isotonic PAV predictions for honest Brier/ECE calibration gating.
+fn stratified_two_fold_isotonic_oof(scores: &[f64], outcomes: &[bool]) -> Vec<f64> {
+    let n = scores.len().min(outcomes.len());
+    let mut fold_a_idx = Vec::with_capacity(n / 2 + 1);
+    let mut fold_b_idx = Vec::with_capacity(n / 2 + 1);
+    let mut pos_toggle = false;
+    let mut neg_toggle = false;
+    for (i, &y) in outcomes.iter().take(n).enumerate() {
+        let to_a = if y {
+            pos_toggle = !pos_toggle;
+            pos_toggle
+        } else {
+            neg_toggle = !neg_toggle;
+            neg_toggle
+        };
+        if to_a {
+            fold_a_idx.push(i);
+        } else {
+            fold_b_idx.push(i);
+        }
+    }
+    let mut oof = vec![0.5; n];
+    if fold_a_idx.len() >= 2 && fold_b_idx.len() >= 2 {
+        let a_s: Vec<f64> = fold_a_idx.iter().map(|&i| scores[i]).collect();
+        let a_y: Vec<bool> = fold_a_idx.iter().map(|&i| outcomes[i]).collect();
+        let b_s: Vec<f64> = fold_b_idx.iter().map(|&i| scores[i]).collect();
+        let b_y: Vec<bool> = fold_b_idx.iter().map(|&i| outcomes[i]).collect();
+
+        let iso_a = Isotonic::fit(&a_s, &a_y);
+        let iso_b = Isotonic::fit(&b_s, &b_y);
+        for &i in &fold_b_idx {
+            oof[i] = iso_a.predict(scores[i]).clamp(0.02, 0.98);
+        }
+        for &i in &fold_a_idx {
+            oof[i] = iso_b.predict(scores[i]).clamp(0.02, 0.98);
+        }
+    } else {
+        let iso = Isotonic::fit(scores, outcomes);
+        for i in 0..n {
+            oof[i] = iso.predict(scores[i]).clamp(0.02, 0.98);
+        }
+    }
+    oof
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -232,8 +332,108 @@ impl ResolveLearnState {
         fallback
     }
 
+    /// Domain-stratified calibrated probability prediction with out-of-fold Brier & ECE gating.
+    /// Abstains cleanly (`probability: None`) when disabled, cold-start (`< MIN_RESOLVE_CALIB_SAMPLES`),
+    /// non-finite score, or Brier/ECE exceeds conservative reliability thresholds.
+    pub fn predict(
+        &mut self,
+        domain: &str,
+        claim_kind: &str,
+        raw_score: f32,
+        request_learn_enabled: bool,
+    ) -> CalibratedPrediction {
+        let bkey = Self::bucket_key(domain, claim_kind);
+        if !self.enabled || !request_learn_enabled {
+            return CalibratedPrediction {
+                probability: None,
+                domain_bucket: bkey,
+                sample_count: 0,
+                brier_score: None,
+                ece: None,
+                abstain_reason: Some("learning_disabled".to_owned()),
+            };
+        }
+        if !raw_score.is_finite() {
+            return CalibratedPrediction {
+                probability: None,
+                domain_bucket: bkey,
+                sample_count: 0,
+                brier_score: None,
+                ece: None,
+                abstain_reason: Some("non_finite_raw_score".to_owned()),
+            };
+        }
+        let Some(bucket) = self.buckets.get_mut(&bkey) else {
+            return CalibratedPrediction {
+                probability: None,
+                domain_bucket: bkey,
+                sample_count: 0,
+                brier_score: None,
+                ece: None,
+                abstain_reason: Some("cold_domain_bucket".to_owned()),
+            };
+        };
+        let sample_count = bucket.scores.len().min(bucket.outcomes.len());
+        if sample_count < MIN_RESOLVE_CALIB_SAMPLES {
+            return CalibratedPrediction {
+                probability: None,
+                domain_bucket: bkey,
+                sample_count,
+                brier_score: None,
+                ece: None,
+                abstain_reason: Some(format!(
+                    "insufficient_hard_samples:{sample_count}<{MIN_RESOLVE_CALIB_SAMPLES}"
+                )),
+            };
+        }
+        let Some(qual) = bucket.evaluate_quality(&bkey) else {
+            return CalibratedPrediction {
+                probability: None,
+                domain_bucket: bkey,
+                sample_count,
+                brier_score: None,
+                ece: None,
+                abstain_reason: Some("calibration_metrics_unavailable".to_owned()),
+            };
+        };
+        if !qual.passed {
+            return CalibratedPrediction {
+                probability: None,
+                domain_bucket: bkey,
+                sample_count,
+                brier_score: Some(qual.brier_score),
+                ece: Some(qual.ece),
+                abstain_reason: Some(format!(
+                    "calibration_gate_failed:brier={:.4},ece={:.4}",
+                    qual.brier_score, qual.ece
+                )),
+            };
+        }
+        let prob = bucket.predict(raw_score);
+        CalibratedPrediction {
+            probability: prob,
+            domain_bucket: bkey,
+            sample_count,
+            brier_score: Some(qual.brier_score),
+            ece: Some(qual.ece),
+            abstain_reason: prob
+                .is_none()
+                .then(|| "isotonic_prediction_non_finite".to_owned()),
+        }
+    }
+
+    /// Evaluate Brier/ECE calibration health for a `(domain, claim_kind)` bucket without mutating samples.
+    pub fn bucket_calibration_quality(
+        &mut self,
+        domain: &str,
+        claim_kind: &str,
+    ) -> Option<CalibrationQuality> {
+        let bkey = Self::bucket_key(domain, claim_kind);
+        self.buckets.get_mut(&bkey)?.evaluate_quality(&bkey)
+    }
+
     /// Predict calibrated support probability ONLY when sufficient hard ground-truth samples exist
-    /// in the matching `(domain, claim_kind)` bucket. Returns `None` otherwise (no pseudo-precision!).
+    /// in the matching `(domain, claim_kind)` bucket AND pass Brier/ECE validation.
     pub fn calibrated_probability(
         &mut self,
         domain: &str,
@@ -241,11 +441,8 @@ impl ResolveLearnState {
         raw_score: f32,
         request_learn_enabled: bool,
     ) -> Option<f32> {
-        if !self.enabled || !request_learn_enabled {
-            return None;
-        }
-        let bkey = Self::bucket_key(domain, claim_kind);
-        self.buckets.get_mut(&bkey)?.predict(raw_score)
+        self.predict(domain, claim_kind, raw_score, request_learn_enabled)
+            .probability
     }
 
     /// Expected discovery rate for a counter-evidence probe kind (uniform prior 0.50 when cold).
@@ -257,6 +454,27 @@ impl ResolveLearnState {
             .get(probe_kind_key(kind))
             .map(ProbeUtilityStats::mean)
             .unwrap_or(0.5)
+    }
+
+    /// Aggregate `(mean_discovery_rate, total_trials)` across all counter-evidence probe kinds.
+    pub fn aggregate_probe_discovery(&self) -> (f64, u64) {
+        if !self.enabled || self.probe_stats.is_empty() {
+            return (0.5, 0);
+        }
+        let mut succ = 0.0f64;
+        let mut fail = 0.0f64;
+        for st in self.probe_stats.values() {
+            succ += st.successes.max(0.0);
+            fail += st.failures.max(0.0);
+        }
+        let total_trials = (succ + fail).round().max(0.0) as u64;
+        let mean = BetaCounts {
+            success: succ,
+            failure: fail,
+        }
+        .posterior(Prior::UNIFORM)
+        .mean();
+        (mean, total_trials)
     }
 
     pub fn summary(&self) -> ResolveLearnSummary {

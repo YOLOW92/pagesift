@@ -10,20 +10,23 @@ use pagesift_graph::resolve::{
     EpistemicKind, EvidenceBelnap, EvidencePolarity, EvidenceRef, OriginEvent, PremiseRole,
     ProofStandard, ProvenanceExpr, QuantitativeCheck, QuantitativeMismatchKind,
     RESOLVE_SCHEMA_VERSION, ResolutionState, ResolveCheckRequest, ResolveGap, ResolveGapKind,
-    ScopeDependency, ScopeDomainKind, compute_minimal_cut_sets,
+    ScopeDomainKind, compute_minimal_cut_sets,
 };
 use pagesift_graph::sha256_hex;
 
 use crate::context::calib::ContextLearnState;
 use crate::context::search::ContextIndex;
 use crate::context::temporal_eval::canonical_origin_root;
-use crate::context::tokenize_unified::{analyze_query, analyze_text};
 use crate::resolve::decompose::decompose_claims;
 use crate::resolve::evidence_eval::{
-    build_evidence_ref, evaluate_unit_against_claim, extract_distinctive_entity_labels,
-    is_unit_visible, resolve_explicit_citations, scan_comparative_counterexamples,
+    build_evidence_ref, evaluate_unit_against_claim, is_unit_visible, resolve_explicit_citations,
+    scan_comparative_counterexamples,
 };
 use crate::resolve::learn::ResolveLearnState;
+use crate::resolve::numeric_chain::{
+    ClaimNumericState, apply_claim_numeric_chain, predict_calibrated_into,
+};
+pub use crate::resolve::scope_rules::{build_scope_dependency, unit_scope_trigger_predicates};
 
 // [策略] 每条声明在本地 ContextIndex 中最多检索前 12 个候选单元进入七层精核
 const MAX_CANDIDATE_UNITS_PER_CLAIM: usize = 12;
@@ -207,34 +210,7 @@ fn verify_single_claim(
     learn: &mut ResolveLearnState,
 ) -> ClaimVerdict {
     if !claim.verifiable {
-        return ClaimVerdict {
-            claim,
-            belnap: EvidenceBelnap::UNKNOWN,
-            state: ResolutionState::Unverifiable,
-            proof_standard: req.proof_standard,
-            citation_present: false,
-            citation_accessible: false,
-            semantic_supported: false,
-            temporal_valid: None,
-            quantitative_valid: None,
-            polarity_consistent: None,
-            qualifier_preserved: true,
-            causal_identifiable: None,
-            scope_sufficient: true,
-            calibrated_probability: None,
-            raw_alignment_score: 0.0,
-            independent_support_roots: Vec::new(),
-            independent_refute_roots: Vec::new(),
-            total_support_hits: 0,
-            total_refute_hits: 0,
-            supporting_evidence: Vec::new(),
-            refuting_evidence: Vec::new(),
-            qualifying_evidence: Vec::new(),
-            quantitative_check: None,
-            reasons: vec!["statement_classified_as_unverifiable".to_owned()],
-            gaps: Vec::new(),
-            provenance: None,
-        };
+        return unverifiable_claim_verdict(claim, req.proof_standard);
     }
 
     let citation_present = !claim.cited_refs.is_empty();
@@ -295,7 +271,7 @@ fn verify_single_claim(
     let mut any_temporal_stale = false;
     let mut any_quant_unspecified = false;
 
-    for (u, explicitly_cited) in candidate_units {
+    for &(u, explicitly_cited) in &candidate_units {
         let eval = evaluate_unit_against_claim(&claim, u, req.as_of_ms, req.effective_at_ms);
         if eval.temporal_valid == Some(false) {
             any_temporal_stale = true;
@@ -391,6 +367,21 @@ fn verify_single_claim(
         }
     }
 
+    let numeric_chain_refuted = apply_claim_numeric_chain(
+        &claim.text,
+        &candidate_units,
+        ClaimNumericState {
+            any_temporal_stale,
+            supporting: &mut supporting,
+            refuting: &mut refuting,
+            quantitative_valid: &mut quantitative_valid,
+            quantitative_check: &mut quantitative_check,
+            any_quant_unspecified: &mut any_quant_unspecified,
+            max_support_score: &mut max_support_score,
+            reasons: &mut reasons,
+        },
+    );
+
     // Comparative superlative counterexample scan across the visible corpus!
     let comp_counters = scan_comparative_counterexamples(
         &claim,
@@ -465,8 +456,8 @@ fn verify_single_claim(
     }
 
     let belnap = EvidenceBelnap {
-        has_support: !indep_sup_roots.is_empty(),
-        has_refutation: !indep_ref_roots.is_empty(),
+        has_support: !indep_sup_roots.is_empty() && !numeric_chain_refuted,
+        has_refutation: !indep_ref_roots.is_empty() || numeric_chain_refuted,
     };
 
     let effective_min_indep = match req.proof_standard {
@@ -554,16 +545,18 @@ fn verify_single_claim(
     let semantic_supported = state.is_supported_like();
     let domain_label = req.domain.as_deref().unwrap_or("general");
     let claim_kind_label = format!("{:?}", claim.quantifier);
-    let calibrated_probability = if semantic_supported || belnap.has_support {
-        learn.calibrated_probability(
-            domain_label,
-            &claim_kind_label,
-            max_support_score,
-            req.learn_enabled,
-        )
-    } else {
-        None
-    };
+    let calibrated_probability = (semantic_supported || belnap.has_support)
+        .then(|| {
+            predict_calibrated_into(
+                learn,
+                domain_label,
+                &claim_kind_label,
+                max_support_score,
+                req.learn_enabled,
+                &mut reasons,
+            )
+        })
+        .flatten();
 
     ClaimVerdict {
         claim,
@@ -592,6 +585,37 @@ fn verify_single_claim(
         reasons,
         gaps,
         provenance,
+    }
+}
+
+fn unverifiable_claim_verdict(claim: AtomicClaim, proof_standard: ProofStandard) -> ClaimVerdict {
+    ClaimVerdict {
+        claim,
+        belnap: EvidenceBelnap::UNKNOWN,
+        state: ResolutionState::Unverifiable,
+        proof_standard,
+        citation_present: false,
+        citation_accessible: false,
+        semantic_supported: false,
+        temporal_valid: None,
+        quantitative_valid: None,
+        polarity_consistent: None,
+        qualifier_preserved: true,
+        causal_identifiable: None,
+        scope_sufficient: true,
+        calibrated_probability: None,
+        raw_alignment_score: 0.0,
+        independent_support_roots: Vec::new(),
+        independent_refute_roots: Vec::new(),
+        total_support_hits: 0,
+        total_refute_hits: 0,
+        supporting_evidence: Vec::new(),
+        refuting_evidence: Vec::new(),
+        qualifying_evidence: Vec::new(),
+        quantitative_check: None,
+        reasons: vec!["statement_classified_as_unverifiable".to_owned()],
+        gaps: Vec::new(),
+        provenance: None,
     }
 }
 
@@ -769,42 +793,20 @@ fn aggregate_conclusion_state(
     verdicts: &[ClaimVerdict],
     proof_standard: ProofStandard,
 ) -> ResolutionState {
-    if verdicts.is_empty() {
-        return ResolutionState::Unverifiable;
-    }
     let verifiable: Vec<&ClaimVerdict> = verdicts.iter().filter(|v| v.claim.verifiable).collect();
     if verifiable.is_empty() {
         return ResolutionState::Unverifiable;
     }
-    if verifiable
-        .iter()
-        .any(|v| v.state == ResolutionState::Refuted)
-    {
-        return ResolutionState::Refuted;
-    }
-    if verifiable
-        .iter()
-        .any(|v| v.state == ResolutionState::Conflicted)
-    {
-        return ResolutionState::Conflicted;
-    }
-    if verifiable
-        .iter()
-        .any(|v| v.state == ResolutionState::CausalUnidentifiable)
-    {
-        return ResolutionState::CausalUnidentifiable;
-    }
-    if verifiable
-        .iter()
-        .any(|v| v.state == ResolutionState::ScopeIncomplete)
-    {
-        return ResolutionState::ScopeIncomplete;
-    }
-    if verifiable
-        .iter()
-        .any(|v| v.state == ResolutionState::Insufficient)
-    {
-        return ResolutionState::Insufficient;
+    for priority in [
+        ResolutionState::Refuted,
+        ResolutionState::Conflicted,
+        ResolutionState::CausalUnidentifiable,
+        ResolutionState::ScopeIncomplete,
+        ResolutionState::Insufficient,
+    ] {
+        if verifiable.iter().any(|v| v.state == priority) {
+            return priority;
+        }
     }
     if verifiable
         .iter()
@@ -817,121 +819,6 @@ fn aggregate_conclusion_state(
         };
     }
     ResolutionState::Supported
-}
-
-/// Build explicit [`ScopeDependency`] predicates for incremental negative/range invalidation in Live.
-pub fn build_scope_dependency(
-    req: &ResolveCheckRequest,
-    verdicts: &[ClaimVerdict],
-    index: &ContextIndex,
-) -> ScopeDependency {
-    let mut subject_keys: BTreeSet<String> = BTreeSet::new();
-    if let Some(sk) = &req.subject_key {
-        subject_keys.insert(sk.clone());
-    }
-    let mut observed_entities: BTreeSet<String> = BTreeSet::new();
-    let mut predicates: BTreeSet<String> = BTreeSet::new();
-    let mut has_neg_or_univ = false;
-
-    for sid in &req.source_ids {
-        predicates.insert(format!("source:{sid}"));
-    }
-
-    for v in verdicts {
-        for ent in extract_distinctive_entity_labels(&v.claim) {
-            observed_entities.insert(ent);
-        }
-        for ev in v
-            .supporting_evidence
-            .iter()
-            .chain(v.refuting_evidence.iter())
-        {
-            if let Some(u) = index.units.get(&ev.unit_id)
-                && let Some(sk) = &u.subject_key
-            {
-                subject_keys.insert(sk.key.clone());
-            }
-        }
-        if v.claim.quantifier.is_scope_sensitive() {
-            has_neg_or_univ = true;
-            for sid in &req.source_ids {
-                predicates.insert(format!("scope_source:{sid}"));
-            }
-            if req.source_ids.is_empty() {
-                predicates.insert("scope_source:*".to_owned());
-            }
-            let qa = analyze_query(&v.claim.text);
-            // [策略] 取前 6 个核心概念词建立范围负依赖谓词索引，兼顾 100% 召回与极低误触发率
-            for (stem, _) in qa.lexical_concepts.iter().take(6) {
-                // [策略] 过滤长度 < 3 的极短停用词避免范围索引误触发
-                if stem.len() >= 3 {
-                    predicates.insert(format!("scope_term:{stem}"));
-                }
-            }
-            if qa.features.has_units_or_currency
-                || v.claim.text.to_ascii_lowercase().contains("cheap")
-                || v.claim.text.to_ascii_lowercase().contains("price")
-                || v.claim.text.contains("便宜")
-                || v.claim.text.contains("价格")
-            {
-                predicates.insert("scope_metric:price".to_owned());
-            }
-        }
-    }
-
-    // Record all observed entities in the current domain snapshot when scope-sensitive.
-    if has_neg_or_univ {
-        for u in index.units.values() {
-            if let Some(sk) = &u.subject_key {
-                observed_entities.insert(sk.key.clone());
-            }
-            for a in &u.entity_anchors {
-                if let Some(id) = a.strip_prefix("id:") {
-                    observed_entities.insert(id.to_owned());
-                }
-            }
-        }
-    }
-
-    ScopeDependency {
-        domain_kind: req.domain_kind,
-        source_ids: req.source_ids.clone(),
-        subject_keys: subject_keys.into_iter().collect(),
-        observed_entities: observed_entities.into_iter().collect(),
-        scope_predicates: predicates.into_iter().collect(),
-        has_negative_or_universal_dependency: has_neg_or_univ,
-        as_of_ms: req.as_of_ms,
-        effective_at_ms: req.effective_at_ms,
-    }
-}
-
-/// Extract matching scope-predicate keys for a newly appearing or modified [`KnowledgeUnit`]
-/// during Live change propagation (dual of [`build_scope_dependency`]).
-pub fn unit_scope_trigger_predicates(source_id: &str, unit: &KnowledgeUnit) -> Vec<String> {
-    let mut preds = BTreeSet::new();
-    preds.insert(format!("scope_source:{source_id}"));
-    preds.insert("scope_source:*".to_owned());
-    let lex = analyze_text(&unit.text);
-    for term in lex.term_freqs.keys() {
-        // [策略] 与 build_scope_dependency 对偶，仅索引长度 >= 3 的实质概念词
-        if term.len() >= 3 {
-            preds.insert(format!("scope_term:{term}"));
-        }
-    }
-    if lex.has_units_or_currency || unit.has_units_or_currency {
-        let low = unit.text.to_ascii_lowercase();
-        if low.contains('$')
-            || low.contains('€')
-            || low.contains("usd")
-            || low.contains("price")
-            || low.contains("cost")
-            || unit.text.contains("元")
-            || unit.text.contains("价")
-        {
-            preds.insert("scope_metric:price".to_owned());
-        }
-    }
-    preds.into_iter().collect()
 }
 
 pub(crate) fn short_id(prefix: &str, parts: &[&str]) -> String {

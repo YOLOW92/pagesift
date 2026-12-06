@@ -186,7 +186,9 @@ pub(crate) fn evaluate_unit_against_claim(
                     .any(|ent| ent_hits_unit(ent.as_str()))
         };
         entity_matched = any_hit;
-        if !any_hit {
+        if !any_hit && !check_list.is_empty() {
+            entity_conflict = true;
+        } else if !any_hit {
             // Check if unit carries an explicitly different identifier/entity anchor (SKU-B vs SKU-A).
             let claim_ids: BTreeSet<&str> = claim
                 .entity_anchors

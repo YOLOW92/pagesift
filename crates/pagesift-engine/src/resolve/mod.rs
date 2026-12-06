@@ -2,18 +2,37 @@
 //! Cluster gateway, Python, Node.js, and C FFI.
 
 pub mod live;
+pub mod ocr_verify;
 pub mod pipeline;
 pub(crate) mod validate;
+pub mod voi_schedule;
+
+#[cfg(test)]
+mod tests;
 
 use std::sync::Arc;
 
 use pagesift_api::{ApiError, ErrorCode, PageBudget};
-use pagesift_extract::resolve::ResolveLearnState;
+use pagesift_extract::resolve::{
+    ResolveLearnState, build_graph_origin_overview, build_origin_root_summary,
+    build_origin_root_summary_from_revision,
+};
 use pagesift_graph::resolve::DEFAULT_VERIFIER_VERSION;
 use serde_json::{Map, Value, json};
 
 pub use live::{reconcile_changes, revalidate_conclusions};
+pub use ocr_verify::{
+    OCR_REVERIFIED_TAG, OcrReverifyExtraction, OcrReverifyPipelineOutcome,
+    annotate_ocr_reverified_metadata, build_resolve_pdf_budget, gpu_forbidden_for_ocr,
+    is_conclusion_ocr_reverified, reverify_pdf_bytes_with_budgeted_ocr,
+    reverify_scanned_image_with_budgeted_ocr,
+};
 pub use pipeline::execute_check_with_budget;
+pub use voi_schedule::{
+    ConsistencyMismatch, ConsistencyReport, RevalidateSchedulePlan, ScheduledConclusion,
+    compute_downstream_fanout, order_conclusions_by_voi, plan_revalidation,
+    verify_incremental_full_consistency,
+};
 
 use crate::context::validate::{
     MAX_ACTION_ACQUISITION_REQUESTS, normalize_keys, opt_bool, opt_ident, opt_usize_bounded,
@@ -98,9 +117,13 @@ async fn handle_check(
     let req = build_check_request(obj)?;
     let inline_docs = parse_inline_docs(obj.get("documents"))?;
     let outcome = execute_check_with_budget(scraper, tenant, req, inline_docs, page_budget).await?;
+    let ocr_reverified = is_conclusion_ocr_reverified(&outcome.conclusion);
     Ok(json!({
         "success": true,
         "outcome": outcome,
+        "verificationMetadata": {
+            "ocr_reverified": ocr_reverified,
+        },
     }))
 }
 
@@ -148,7 +171,14 @@ async fn handle_get(
             .await
             .map_err(map_resolve_store_error)?;
         return match rev {
-            Some(r) => Ok(json!({ "success": true, "revision": r })),
+            Some(r) => {
+                let origin_summary = build_origin_root_summary_from_revision(&r);
+                Ok(json!({
+                    "success": true,
+                    "revision": r,
+                    "originRootSummary": origin_summary,
+                }))
+            }
             None => Err(ApiError::new(
                 ErrorCode::NotFound,
                 format!("conclusion revision version={ver} not found"),
@@ -165,7 +195,15 @@ async fn handle_get(
             .await
             .map_err(map_resolve_store_error)?;
         return match rev {
-            Some(r) => Ok(json!({ "success": true, "asOfMs": as_of, "revision": r })),
+            Some(r) => {
+                let origin_summary = build_origin_root_summary_from_revision(&r);
+                Ok(json!({
+                    "success": true,
+                    "asOfMs": as_of,
+                    "revision": r,
+                    "originRootSummary": origin_summary,
+                }))
+            }
             None => Err(ApiError::new(
                 ErrorCode::NotFound,
                 format!("no conclusion revision existed at or before asOf={as_of}"),
@@ -178,7 +216,14 @@ async fn handle_get(
         .await
         .map_err(map_resolve_store_error)?;
     match rec {
-        Some(c) => Ok(json!({ "success": true, "conclusion": c })),
+        Some(c) => {
+            let origin_summary = build_origin_root_summary(&c);
+            Ok(json!({
+                "success": true,
+                "conclusion": c,
+                "originRootSummary": origin_summary,
+            }))
+        }
         None => Err(ApiError::new(ErrorCode::NotFound, "conclusion not found")),
     }
 }
@@ -238,6 +283,7 @@ async fn handle_graph(
                     .expand_downstream_conclusions(&seed)
                     .map_err(map_resolve_store_error)?;
                 downstream.remove(&target_id);
+                let origin_summary = build_origin_root_summary(&rec);
                 Ok(json!({
                     "success": true,
                     "conclusionId": rec.conclusion_id,
@@ -250,6 +296,7 @@ async fn handle_graph(
                     "dependentUnitIds": rec.dependent_unit_ids,
                     "dependentResourceKeys": rec.dependent_resource_keys,
                     "originRoots": rec.origin_roots,
+                    "originRootSummary": origin_summary,
                     "scope": rec.scope,
                     "provenance": rec.provenance,
                     "cutSetAnalysis": rec.cut_set_analysis,
@@ -258,9 +305,11 @@ async fn handle_graph(
                 let (total, list) = rs
                     .list_conclusions(None, None, limit)
                     .map_err(map_resolve_store_error)?;
+                let origin_overview = build_graph_origin_overview(&list);
                 let nodes: Vec<Value> = list
                     .iter()
                     .map(|c| {
+                        let sum = build_origin_root_summary(c);
                         json!({
                             "conclusionId": c.conclusion_id,
                             "version": c.version,
@@ -268,7 +317,9 @@ async fn handle_graph(
                             "belnap": c.belnap,
                             "parentConclusionIds": c.parent_conclusion_ids,
                             "dependentUnitCount": c.dependent_unit_ids.len(),
-                            "originRootCount": c.origin_roots.len(),
+                            "originRootCount": sum.independent_origin_roots.len(),
+                            "collapsedOriginRoots": sum.collapsed_origin_roots,
+                            "spofOriginRoots": sum.spof_origin_roots,
                             "singlePointOfFailureCount": c
                                 .cut_set_analysis
                                 .as_ref()
@@ -292,6 +343,7 @@ async fn handle_graph(
                     "total": total,
                     "nodes": nodes,
                     "edges": edges,
+                    "originRootOverview": origin_overview,
                 }))
             }
         })

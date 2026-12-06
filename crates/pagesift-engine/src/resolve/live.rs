@@ -2,7 +2,7 @@
 //! negative/scope-dependency invalidation, conservative fallback on retention gaps or instance
 //! replacement, `ObservationLost` separation, and incremental vs full revalidation.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -17,6 +17,7 @@ use pagesift_store::{DeltaWindowBatch, ResolveSourceCheckpoint, now_store_ms};
 
 use crate::engine::Scraper;
 use crate::resolve::pipeline::{execute_check_with_budget, map_resolve_store_error};
+use crate::resolve::voi_schedule::plan_revalidation;
 
 // [策略] 单次 reconcile 每源单批消费最多 128 条 ContextDelta，最多翻页 16 批（2048 条）避免单次阻塞过久
 const RECONCILE_DELTA_BATCH_LIMIT: usize = 128;
@@ -375,9 +376,25 @@ pub async fn reconcile_changes(
                             }
                             if !scope_preds.is_empty() {
                                 let pred_vec: Vec<String> = scope_preds.into_iter().collect();
-                                let scope_seeds = res_st
+                                let raw_scope_seeds = res_st
                                     .find_by_scope_predicates(&pred_vec)
                                     .map_err(map_resolve_store_error)?;
+                                // Honor explicit source boundaries: conclusions bound to a different source_id
+                                // must not be falsely invalidated by unrelated sources, while cross-source
+                                // conclusions (`source_ids.is_empty()`) stay open to all sources.
+                                let mut scope_seeds = BTreeSet::new();
+                                for cid in raw_scope_seeds {
+                                    let in_source = res_st
+                                        .get_conclusion(&cid)
+                                        .map_err(map_resolve_store_error)?
+                                        .is_none_or(|rec| {
+                                            rec.scope.source_ids.is_empty()
+                                                || rec.scope.source_ids.iter().any(|s| s == sid)
+                                        });
+                                    if in_source {
+                                        scope_seeds.insert(cid);
+                                    }
+                                }
                                 let scope_expanded = res_st
                                     .expand_downstream_conclusions(&scope_seeds)
                                     .map_err(map_resolve_store_error)?;
@@ -469,63 +486,87 @@ pub async fn revalidate_conclusions(
         warnings.extend(impact.warnings);
     }
 
-    // Load target conclusion snapshots in topological order (parents before children!)
+    // Load in-scope conclusion snapshots (all + stale) for Howard-VOI Incremental vs Full scheduling
     let t_owned = tenant.map(str::to_owned);
     let cids_arg = conclusion_ids.clone();
     let sids_arg = source_ids.clone();
-    let targets: Vec<ConclusionRecord> = store
-        .blocking(move |st| -> Result<Vec<ConclusionRecord>, ApiError> {
-            let res_st = st.resolve_for(t_owned.as_deref());
-            let mut records = Vec::new();
-            if !cids_arg.is_empty() {
-                for cid in &cids_arg {
-                    if let Some(rec) = res_st
-                        .get_conclusion(cid)
-                        .map_err(map_resolve_store_error)?
-                    {
-                        records.push(rec);
+    let explicit_ids = !cids_arg.is_empty();
+    let (all_in_scope, stale_in_scope): (Vec<ConclusionRecord>, Vec<ConclusionRecord>) = store
+        .blocking(
+            move |st| -> Result<(Vec<ConclusionRecord>, Vec<ConclusionRecord>), ApiError> {
+                let res_st = st.resolve_for(t_owned.as_deref());
+                if !cids_arg.is_empty() {
+                    let mut explicit = Vec::new();
+                    for cid in &cids_arg {
+                        if let Some(rec) = res_st
+                            .get_conclusion(cid)
+                            .map_err(map_resolve_store_error)?
+                        {
+                            explicit.push(rec);
+                        }
                     }
+                    return Ok((explicit.clone(), explicit));
                 }
-            } else {
-                let state_filter = match mode {
-                    RevalidateMode::Incremental => Some(ResolutionState::StalePendingRevalidation),
-                    RevalidateMode::Full => None,
-                };
+
+                let mut all_records = Vec::new();
                 if sids_arg.is_empty() {
                     let (_, all) = res_st
-                        .list_conclusions(state_filter, None, usize::MAX)
+                        .list_conclusions(None, None, usize::MAX)
                         .map_err(map_resolve_store_error)?;
-                    records = all;
+                    all_records = all;
                 } else {
                     let mut seen = BTreeSet::new();
                     for sid in &sids_arg {
                         let (_, batch) = res_st
-                            .list_conclusions(state_filter, Some(sid), usize::MAX)
+                            .list_conclusions(None, Some(sid), usize::MAX)
                             .map_err(map_resolve_store_error)?;
                         for rec in batch {
                             if seen.insert(rec.conclusion_id.clone()) {
-                                records.push(rec);
+                                all_records.push(rec);
                             }
                         }
                     }
                     // Also pick up cross-source conclusions without explicit source_ids that were marked stale
-                    if mode == RevalidateMode::Incremental {
-                        let (_, stale_all) = res_st
-                            .list_conclusions(state_filter, None, usize::MAX)
-                            .map_err(map_resolve_store_error)?;
-                        for rec in stale_all {
-                            if rec.scope.source_ids.is_empty()
-                                && seen.insert(rec.conclusion_id.clone())
-                            {
-                                records.push(rec);
-                            }
+                    let (_, stale_all) = res_st
+                        .list_conclusions(
+                            Some(ResolutionState::StalePendingRevalidation),
+                            None,
+                            usize::MAX,
+                        )
+                        .map_err(map_resolve_store_error)?;
+                    for rec in stale_all {
+                        if rec.scope.source_ids.is_empty() && seen.insert(rec.conclusion_id.clone())
+                        {
+                            all_records.push(rec);
                         }
                     }
                 }
-            }
-            Ok(toposort_conclusions(records))
-        })
+                let stale_records: Vec<ConclusionRecord> = all_records
+                    .iter()
+                    .filter(|r| r.state == ResolutionState::StalePendingRevalidation)
+                    .cloned()
+                    .collect();
+                Ok((all_records, stale_records))
+            },
+        )
         .await?;
+
+    let schedule = plan_revalidation(
+        mode,
+        explicit_ids,
+        all_in_scope,
+        stale_in_scope,
+        scraper.shadow_prices(),
+        allow_network_acquisition,
+    );
+    let effective_mode = schedule.effective_mode;
+    if schedule.escalated_to_full {
+        warnings.push(format!(
+            "voi_scheduler_escalated_to_full:{}",
+            schedule.rationale
+        ));
+    }
+    let targets = schedule.ordered_records;
 
     let mut checked_count = 0usize;
     let mut state_changed_count = 0usize;
@@ -589,7 +630,7 @@ pub async fn revalidate_conclusions(
     }
 
     Ok(RevalidateOutcome {
-        mode,
+        mode: effective_mode,
         checked_count,
         state_changed_count,
         unchanged_early_cutoff_count,
@@ -640,43 +681,4 @@ fn mark_conclusions_stale(
             .map_err(map_resolve_store_error)?;
     }
     Ok(())
-}
-
-/// Order conclusions so upstream parent conclusions revalidate before their downstream children.
-fn toposort_conclusions(records: Vec<ConclusionRecord>) -> Vec<ConclusionRecord> {
-    let by_id: BTreeMap<String, ConclusionRecord> = records
-        .into_iter()
-        .map(|r| (r.conclusion_id.clone(), r))
-        .collect();
-    let mut visited = BTreeSet::new();
-    let mut order = Vec::with_capacity(by_id.len());
-
-    fn dfs(
-        cid: &str,
-        by_id: &BTreeMap<String, ConclusionRecord>,
-        visited: &mut BTreeSet<String>,
-        order: &mut Vec<String>,
-    ) {
-        if !visited.insert(cid.to_owned()) {
-            return;
-        }
-        if let Some(rec) = by_id.get(cid) {
-            for pid in &rec.parent_conclusion_ids {
-                if by_id.contains_key(pid) {
-                    dfs(pid, by_id, visited, order);
-                }
-            }
-            order.push(cid.to_owned());
-        }
-    }
-
-    for cid in by_id.keys() {
-        dfs(cid, &by_id, &mut visited, &mut order);
-    }
-
-    let mut map = by_id;
-    order
-        .into_iter()
-        .filter_map(|cid| map.remove(&cid))
-        .collect()
 }

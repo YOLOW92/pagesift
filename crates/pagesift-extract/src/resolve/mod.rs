@@ -7,18 +7,44 @@ pub mod counter;
 pub mod decompose;
 pub(crate) mod evidence_eval;
 pub mod learn;
+pub mod numeric_chain;
+pub(crate) mod numeric_parse;
+pub mod origin_export;
 pub mod quant;
+pub mod scope_rules;
 
-pub use check::{
-    build_conclusion_record, build_scope_dependency, unit_scope_trigger_predicates,
-    verify_answer_deterministic,
+#[cfg(test)]
+mod deep_tests;
+
+pub use check::{build_conclusion_record, verify_answer_deterministic};
+pub use counter::{
+    AdaptiveCounterDepth, MAX_ADAPTIVE_COUNTER_NET_PROBES, compute_adaptive_counter_depth,
+    finalize_counter_audit_coverage, generate_discriminating_hypothesis_probes,
+    plan_counter_probes, run_local_counter_probes,
 };
-pub use counter::{plan_counter_probes, run_local_counter_probes};
 pub use decompose::{MAX_DECOMPOSED_CLAIMS, analyze_atomic_claim, decompose_claims};
 pub use learn::{
+    CalibratedPrediction, CalibrationQuality, MAX_ALLOWED_CALIB_BRIER, MAX_ALLOWED_CALIB_ECE,
     MIN_RESOLVE_CALIB_SAMPLES, ResolveLearnState, evaluate_calibration_metrics, probe_kind_key,
 };
+pub use numeric_chain::{
+    GrowthBasis, NumericChainSpec, NumericChainStatus, NumericChainVerdict, NumericOp,
+    NumericOperand, NumericStep, NumericStepResult, NumericTolerance, extract_signed_quantities,
+    predict_calibrated_support, validate_calibration_batch, verify_claim_numeric_derivation,
+    verify_numeric_chain,
+};
+pub use origin_export::{
+    ExportedForwardedProvenance, ExportedOriginRootEntry, GraphOriginOverview, GraphRootRiskEntry,
+    OriginRootLineageSummary, OriginRootVulnerability, ReprintFoldMember,
+    build_graph_origin_overview, build_origin_root_summary,
+    build_origin_root_summary_from_revision,
+};
 pub use quant::{ExtractedQuantity, UnitDim, compare_quantities, extract_quantities};
+pub use scope_rules::{
+    ScopeDimension, ScopeTriggerMatch, build_scope_dependency, classify_predicate_dimension,
+    detect_new_scope_entities, evaluate_scope_trigger, extract_unit_entity_keys,
+    unit_scope_trigger_predicates,
+};
 
 #[cfg(test)]
 mod tests {

@@ -7,8 +7,9 @@ use pagesift_graph::context::KnowledgeUnit;
 use pagesift_graph::resolve::{
     ClaimQuantifier, ConclusionRecord, CounterHypothesis, CounterProbeKind, CounterProbePlan,
     CounterProbeResult, CounterSearchAudit, EvidenceBelnap, EvidencePolarity, OriginEvent,
-    ResolutionState, ScopeDomainKind,
+    ProofStandard, ResolutionState, ScopeDomainKind,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::context::ContextIndex;
 use crate::context::temporal_eval::canonical_origin_root;
@@ -19,8 +20,159 @@ use crate::resolve::evidence_eval::{
 };
 use crate::resolve::learn::ResolveLearnState;
 
-// [策略] 每条声明最多规划 4 类结构化反证探针，避免组合爆炸与冗余检索
-const MAX_PROBES_PER_CLAIM: usize = 4;
+// [策略] 每条声明最多规划 5 类结构化反证探针（含竞争假设区分探针），避免组合爆炸与冗余检索
+const MAX_PROBES_PER_CLAIM: usize = 5;
+// [策略] 自适应网络反证探针硬上限 8，确保高风险严格全称结论也受有界尾延迟保护
+pub const MAX_ADAPTIVE_COUNTER_NET_PROBES: usize = 8;
+
+/// Dynamic counter-evidence probing depth and explicit unresearched-boundary plan derived from
+/// `ProofStandard`, Minimal Cut Set SPOF count, learned discovery rate, and remaining budget.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdaptiveCounterDepth {
+    pub proof_standard: ProofStandard,
+    pub spof_count: usize,
+    pub learned_discovery_rate: f64,
+    pub learned_trials: u64,
+    pub remaining_budget: usize,
+    pub desired_network_probes: usize,
+    pub target_network_probes: usize,
+    pub target_local_probes: usize,
+    pub discriminating_probe_slots: usize,
+    pub unresearched_aspects: Vec<String>,
+    pub rationale: String,
+}
+
+/// Compute adaptive counter-evidence probing depth dynamically from:
+/// 1. [`ProofStandard`] evidentiary risk tier,
+/// 2. Minimal Cut Set single-point-of-failure (SPOF) count,
+/// 3. [`ResolveLearnState`] historical counter-evidence discovery rate, and
+/// 4. Remaining request budget and network/search permissions.
+pub fn compute_adaptive_counter_depth(
+    conclusion: &ConclusionRecord,
+    learn: &ResolveLearnState,
+    remaining_budget: usize,
+    allow_network: bool,
+    allow_external_search: bool,
+) -> AdaptiveCounterDepth {
+    let spof_count = conclusion
+        .cut_set_analysis
+        .as_ref()
+        .map_or(0, |csa| csa.single_points_of_failure.len());
+    let (learned_rate, learned_trials) = learn.aggregate_probe_discovery();
+    let verifiable_claims = conclusion
+        .claims
+        .iter()
+        .filter(|v| v.claim.verifiable)
+        .count()
+        .max(1);
+
+    let (base_net, local_per_claim) = match conclusion.proof_standard {
+        ProofStandard::Scintilla => (1usize, 2usize),
+        ProofStandard::Preponderance => (2, 3),
+        ProofStandard::ClearAndConvincing => (3, 4),
+        ProofStandard::StrictUniversal => (4, 5),
+    };
+
+    let spof_bonus = usize::from(spof_count >= 1) + usize::from(spof_count >= 3);
+    let scope_bonus = usize::from(
+        conclusion.scope.has_negative_or_universal_dependency
+            && conclusion.scope.domain_kind == ScopeDomainKind::OpenWorld,
+    );
+    let learn_adj: isize = if learned_trials >= 4 && learned_rate >= 0.65 {
+        1
+    } else if learned_trials >= 8
+        && learned_rate <= 0.15
+        && spof_count == 0
+        && matches!(
+            conclusion.proof_standard,
+            ProofStandard::Scintilla | ProofStandard::Preponderance
+        )
+    {
+        -1
+    } else {
+        0
+    };
+
+    let raw_desired = ((base_net + spof_bonus + scope_bonus) as isize + learn_adj)
+        .clamp(1, MAX_ADAPTIVE_COUNTER_NET_PROBES as isize) as usize;
+
+    let desired_network_probes = match conclusion.state {
+        ResolutionState::Unverifiable => 0,
+        ResolutionState::Refuted => raw_desired.min(1),
+        _ => raw_desired,
+    };
+
+    let target_network_probes = if allow_network && allow_external_search {
+        desired_network_probes
+            .min(remaining_budget)
+            .min(MAX_ADAPTIVE_COUNTER_NET_PROBES)
+    } else {
+        0
+    };
+
+    let target_local_probes =
+        (verifiable_claims * local_per_claim).min(verifiable_claims * MAX_PROBES_PER_CLAIM);
+    let has_competing_need = conclusion.state == ResolutionState::Conflicted
+        || conclusion
+            .claims
+            .iter()
+            .any(|v| v.claim.asserts_causality || v.claim.quantifier.is_scope_sensitive())
+        || matches!(
+            conclusion.proof_standard,
+            ProofStandard::ClearAndConvincing | ProofStandard::StrictUniversal
+        );
+    let discriminating_probe_slots = if target_network_probes >= 2 && has_competing_need {
+        (target_network_probes / 2).clamp(1, 2)
+    } else {
+        0
+    };
+
+    let mut unresearched = Vec::new();
+    if !allow_network {
+        unresearched.push("external_network_acquisition_disabled".to_owned());
+    } else if !allow_external_search {
+        unresearched.push("external_search_backend_disabled".to_owned());
+    } else if remaining_budget == 0 && desired_network_probes > 0 {
+        unresearched.push("acquisition_budget_exhausted".to_owned());
+    } else if desired_network_probes > target_network_probes {
+        unresearched.push(format!(
+            "network_counter_depth_truncated:desired={desired_network_probes},allocated={target_network_probes}"
+        ));
+    }
+    if conclusion.scope.domain_kind == ScopeDomainKind::OpenWorld {
+        unresearched.push("unindexed_open_world_external_sources".to_owned());
+    }
+    if conclusion.scope.has_negative_or_universal_dependency {
+        unresearched.push("complete_enumeration_of_comparison_cohort_unverified".to_owned());
+    }
+    if conclusion
+        .claims
+        .iter()
+        .any(|v| v.claim.asserts_causality && v.causal_identifiable != Some(true))
+    {
+        unresearched.push("controlled_causal_identification_studies_unverified".to_owned());
+    }
+
+    let rationale = format!(
+        "standard={:?},spofs={spof_count},learned_rate={learned_rate:.2}(n={learned_trials}),budget={remaining_budget}=>net={target_network_probes}/{desired_network_probes},local={target_local_probes},discrim={discriminating_probe_slots}",
+        conclusion.proof_standard
+    );
+
+    AdaptiveCounterDepth {
+        proof_standard: conclusion.proof_standard,
+        spof_count,
+        learned_discovery_rate: learned_rate,
+        learned_trials,
+        remaining_budget,
+        desired_network_probes,
+        target_network_probes,
+        target_local_probes,
+        discriminating_probe_slots,
+        unresearched_aspects: unresearched,
+        rationale,
+    }
+}
 
 /// Plan adversarial counter-evidence probes prioritized by Minimal Cut Set SPOF criticality
 /// and learned probe discovery rates.
@@ -120,6 +272,36 @@ pub fn plan_counter_probes(
             });
         }
 
+        // 5. Competing-hypothesis discriminating probe separating primary claim from rival explanations
+        let wants_competing = verdict.claim.asserts_causality
+            || verdict.state == ResolutionState::Conflicted
+            || verdict.state == ResolutionState::QualifiedInObservedScope
+            || is_spof_claim
+            || matches!(
+                conclusion.proof_standard,
+                ProofStandard::ClearAndConvincing | ProofStandard::StrictUniversal
+            );
+        if wants_competing {
+            let hyp_rate = learn.probe_discovery_rate(CounterProbeKind::CompetingHypothesis) as f32;
+            let discrim_query = if verdict.claim.asserts_causality {
+                format!(
+                    "{focus} confounder alternative explanation controlled experiment vs correlation"
+                )
+            } else if verdict.claim.quantifier.is_scope_sensitive() {
+                format!("{focus} competing benchmark methodology scope difference alternative")
+            } else {
+                format!("{focus} alternative explanation competing hypothesis discrepancy scope")
+            };
+            claim_plans.push(CounterProbePlan {
+                probe_id: short_id("cprb", &[&verdict.claim.claim_id, "competing_hypothesis"]),
+                kind: CounterProbeKind::CompetingHypothesis,
+                claim_id: verdict.claim.claim_id.clone(),
+                query: discrim_query,
+                target_premise: "primary_explanation_dominates_competing_hypotheses".to_owned(),
+                priority: (0.58 + 0.28 * hyp_rate + spof_boost * 0.8).min(1.0), // [策略] 竞争假设区分探针基权 0.58
+            });
+        }
+
         plans.extend(claim_plans);
     }
 
@@ -129,6 +311,125 @@ pub fn plan_counter_probes(
             .then_with(|| a.probe_id.cmp(&b.probe_id))
     });
     plans
+}
+
+/// Generate targeted discriminating queries designed to separate a primary claim from each
+/// concrete [`CounterHypothesis`] surfaced during initial probing.
+pub fn generate_discriminating_hypothesis_probes(
+    conclusion: &ConclusionRecord,
+    hypotheses: &[CounterHypothesis],
+    max_probes: usize,
+) -> Vec<CounterProbePlan> {
+    if max_probes == 0 || hypotheses.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut seen_queries = BTreeSet::new();
+
+    for hyp in hypotheses {
+        if out.len() >= max_probes {
+            break;
+        }
+        let Some(verdict) = conclusion
+            .claims
+            .iter()
+            .find(|v| v.claim.claim_id == hyp.claim_id)
+        else {
+            continue;
+        };
+        let entities = extract_distinctive_entity_labels(&verdict.claim);
+        let claim_focus = if !entities.is_empty() {
+            entities.join(" ")
+        } else {
+            analyze_query(&verdict.claim.text)
+                .lexical_concepts
+                .iter()
+                .take(3)
+                .map(|(s, _)| s.as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let hyp_terms: Vec<String> = analyze_query(&hyp.description)
+            .lexical_concepts
+            .into_iter()
+            .map(|(s, _)| s)
+            .filter(|s| s.len() >= 3 && !claim_focus.to_ascii_lowercase().contains(s.as_str()))
+            .take(4)
+            .collect();
+        if claim_focus.trim().is_empty() || hyp_terms.is_empty() {
+            continue;
+        }
+        let query = format!(
+            "{claim_focus} versus {} official resolution comparison",
+            hyp_terms.join(" ")
+        );
+        if !seen_queries.insert(query.clone()) {
+            continue;
+        }
+        out.push(CounterProbePlan {
+            probe_id: short_id("cprb", &[&hyp.claim_id, "discrim", &hyp.hypothesis_id]),
+            kind: CounterProbeKind::CompetingHypothesis,
+            claim_id: hyp.claim_id.clone(),
+            query,
+            target_premise: format!("discriminate_vs_hypothesis:{}", hyp.hypothesis_id),
+            priority: 0.92, // [策略] 已浮现具体竞争假设时赋高区分优先级 0.92
+        });
+    }
+    out
+}
+
+/// Finalize [`CounterSearchAudit::coverage_statement`] to report BOTH concrete searched coverage
+/// (local/network probes, independent roots, proof standard, SPOFs) AND explicit unresearched parts.
+pub fn finalize_counter_audit_coverage(
+    audit: &mut CounterSearchAudit,
+    depth: &AdaptiveCounterDepth,
+    network_probes_executed: usize,
+) {
+    let mut unresearched = depth.unresearched_aspects.clone();
+    if audit.probes_executed < audit.probes_planned {
+        unresearched.push(format!(
+            "unexecuted_local_probes:{}",
+            audit.probes_planned - audit.probes_executed
+        ));
+    }
+    if !audit.blocked_targets.is_empty() {
+        unresearched.push(format!("blocked_targets:{}", audit.blocked_targets.len()));
+    }
+    if !audit.search_failures.is_empty() {
+        unresearched.push(format!("failed_searches:{}", audit.search_failures.len()));
+    }
+    let unresearched_str = if unresearched.is_empty() {
+        "none_in_closed_scope".to_owned()
+    } else {
+        unresearched.join(",")
+    };
+    let core = if audit.counter_evidence_found > 0 {
+        format!(
+            "found_{}_counter_or_qualifying_item(s)_across_{}_independent_root(s)",
+            audit.counter_evidence_found,
+            audit.independent_roots_checked.len()
+        )
+    } else if audit.domain_kind == ScopeDomainKind::ClosedObservedSet {
+        format!(
+            "no_counterevidence_found_in_closed_observed_set_of_{}_independent_root(s)_does_not_prove_unobserved_domains",
+            audit.independent_roots_checked.len()
+        )
+    } else {
+        format!(
+            "no_counterevidence_found_within_searched_open_world_scope_of_{}_independent_root(s)_absence_is_not_proof",
+            audit.independent_roots_checked.len()
+        )
+    };
+    audit.coverage_statement = format!(
+        "{core};coverage[local={}/{},net={}/{},roots={},standard={:?},spofs={}];unresearched=[{unresearched_str}]",
+        audit.probes_executed,
+        audit.probes_planned,
+        network_probes_executed,
+        depth.desired_network_probes,
+        audit.independent_roots_checked.len(),
+        depth.proof_standard,
+        depth.spof_count,
+    );
 }
 
 /// Execute deterministic local-corpus counter-evidence probes to surface errata, hidden exceptions,

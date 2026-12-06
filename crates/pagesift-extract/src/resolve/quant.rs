@@ -69,7 +69,7 @@ pub fn extract_quantities(text: &str) -> Vec<ExtractedQuantity> {
 
         // 2. Number followed by currency/unit/period (`99 USD/mo`, `99 美元/月`, `64 MiB`, `100 ms`, `365 days`, `99.9%`)
         if chars[i].is_ascii_digit()
-            && (i == 0 || !chars[i - 1].is_alphanumeric())
+            && (i == 0 || !chars[i - 1].is_ascii_alphanumeric())
             && let Some((num_val, end_num)) = parse_number_at(&chars, i)
         {
             // Skip bare 4-digit calendar years (1970..=2099) unless followed by a currency/unit.
