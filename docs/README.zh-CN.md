@@ -37,6 +37,10 @@
 
 [**Proxy-Seller**](https://proxy-seller.com/?partner=9CCCBD6151334AC0) 赞助了 pagesift：住宅、ISP 与数据中心代理 IP（IPv4/IPv6），220+ 地区，7×24 支持。使用优惠码 `PAGESIFT`，ISP / IPv4 / 住宅代理可享 85 折。*推广链接：通过此链接购买，项目可能获得佣金。*
 
+<a href="https://byteful.com/?utm_source=github&amp;utm_medium=github-sponsor&amp;utm_campaign=pagesift_github_sponsorship"><img src="https://raw.githubusercontent.com/YOLOW92/pagesift/main/docs/assets/sponsor-byteful.png" alt="Byteful: ethical residential, mobile, ISP and datacenter proxies, promo code PAGESIFT10" width="720" /></a>
+
+[**Byteful**](https://byteful.com/?utm_source=github&utm_medium=github-sponsor&utm_campaign=pagesift_github_sponsorship) 提供来源合规的住宅、移动、ISP 与数据中心代理，以及数据抓取和 AI 自动化工具。使用优惠码 `PAGESIFT10`，住宅代理可享 9 折。
+
 <!-- section: facts -->
 ## 速览
 

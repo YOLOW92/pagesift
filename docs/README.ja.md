@@ -37,6 +37,10 @@
 
 [**Proxy-Seller**](https://proxy-seller.com/?partner=9CCCBD6151334AC0) が pagesift をスポンサーしています。レジデンシャル／ISP／データセンター プロキシ IP（IPv4/IPv6）、220+ ロケーション、24時間365日サポート。プロモコード `PAGESIFT` で ISP / IPv4 / レジデンシャルが 15% オフ。*アフィリエイトリンク：購入によりプロジェクトに報酬が発生する場合があります。*
 
+<a href="https://byteful.com/?utm_source=github&amp;utm_medium=github-sponsor&amp;utm_campaign=pagesift_github_sponsorship"><img src="https://raw.githubusercontent.com/YOLOW92/pagesift/main/docs/assets/sponsor-byteful.png" alt="Byteful: ethical residential, mobile, ISP and datacenter proxies, promo code PAGESIFT10" width="720" /></a>
+
+[**Byteful**](https://byteful.com/?utm_source=github&utm_medium=github-sponsor&utm_campaign=pagesift_github_sponsorship) は、倫理的に調達されたレジデンシャル／モバイル／ISP／データセンター プロキシに加え、スクレイピングと AI 自動化ツールを提供しています。コード `PAGESIFT10` でレジデンシャル プロキシが 10% オフ。
+
 <!-- section: facts -->
 ## 早見表
 
