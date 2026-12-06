@@ -13,6 +13,6 @@ yolowpdf-ocr.workspace = true
 pagesift-pdf = { version = "1.8.1", path = "../pagesift-pdf" }
 
 [dev-dependencies]
-pagesift-gpu = { version = "1.8.0", path = "../pagesift-gpu" }
-pagesift-infer = { version = "1.8.0", path = "../pagesift-infer" }
+pagesift-gpu = { path = "../pagesift-gpu" }
+pagesift-infer = { path = "../pagesift-infer" }
 serde_json = "1.0.154"
