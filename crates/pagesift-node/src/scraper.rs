@@ -370,6 +370,41 @@ impl Scraper {
             pagesift::loop_ops::resolve(&core, req).await
         })
     }
+
+    /// 执行 1.8 Mesh 操作（`link_*`、`match_*`、`bundle_*`、`memory_*`、`events_*`、`team_*`、`trust_*`、`learn_*`）。
+    #[napi(
+        ts_args_type = "request?: MeshRequest | string | undefined | null",
+        ts_return_type = "Promise<Record<string, unknown>>"
+    )]
+    pub fn mesh<'e>(&self, env: &'e Env, request: Option<Value>) -> Result<PromiseRaw<'e, Value>> {
+        crate::mcr::spawn_mesh(env, self.live(), request)
+    }
+
+    /// 执行 1.9 Compute 操作（`align`、`calc`、`update`、`scenario`、`recipes`、`recipe_get`、`run`、`runs`、`learn`、`learn_status`）。
+    #[napi(
+        ts_args_type = "request?: ComputeRequest | string | undefined | null",
+        ts_return_type = "Promise<Record<string, unknown>>"
+    )]
+    pub fn compute<'e>(
+        &self,
+        env: &'e Env,
+        request: Option<Value>,
+    ) -> Result<PromiseRaw<'e, Value>> {
+        crate::mcr::spawn_compute(env, self.live(), request)
+    }
+
+    /// 执行 2.0 Runtime 操作（`compile`、`route`、`submit`、`tasks`、`get`、`pause`、`cancel`、`recompile`、`resume`、`retry`、`compose`、`learn`、`learn_status`、`templates`、`events`、`history`）。
+    #[napi(
+        ts_args_type = "request?: RuntimeRequest | string | undefined | null",
+        ts_return_type = "Promise<Record<string, unknown>>"
+    )]
+    pub fn runtime<'e>(
+        &self,
+        env: &'e Env,
+        request: Option<Value>,
+    ) -> Result<PromiseRaw<'e, Value>> {
+        crate::mcr::spawn_runtime(env, self.live(), request)
+    }
 }
 
 /// 选项对象里加上 `extractSchema`（没给选项时新建一个）。

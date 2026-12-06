@@ -37,14 +37,20 @@ from ._pagesift import (
     Crawl,
     Document,
     __version__,
+    aengine_compute as _aengine_compute,
     aengine_context as _aengine_context,
+    aengine_mesh as _aengine_mesh,
     aengine_query_graph as _aengine_query_graph,
     aengine_resolve as _aengine_resolve,
+    aengine_runtime as _aengine_runtime,
     aengine_sync as _aengine_sync,
     convert,
+    engine_compute as _engine_compute,
     engine_context as _engine_context,
+    engine_mesh as _engine_mesh,
     engine_query_graph as _engine_query_graph,
     engine_resolve as _engine_resolve,
+    engine_runtime as _engine_runtime,
     engine_sync as _engine_sync,
 )
 from .errors import (
@@ -540,6 +546,48 @@ class Scraper:
         """``resolve`` 的异步版本。"""
         return json.loads(
             await _aengine_resolve(self._engine, _loop_payload(request, kwargs))
+        )
+
+    def mesh(
+        self, request: Optional[Mapping[str, Any]] = None, **kwargs: Any
+    ) -> Dict[str, Any]:
+        """执行 1.8 Mesh 联邦协同、实体对齐、知识包、共享记忆与信任治理操作（需 ``store_path``）。"""
+        return json.loads(_engine_mesh(self._engine, _loop_payload(request, kwargs)))
+
+    async def amesh(
+        self, request: Optional[Mapping[str, Any]] = None, **kwargs: Any
+    ) -> Dict[str, Any]:
+        """``mesh`` 的异步版本。"""
+        return json.loads(
+            await _aengine_mesh(self._engine, _loop_payload(request, kwargs))
+        )
+
+    def compute(
+        self, request: Optional[Mapping[str, Any]] = None, **kwargs: Any
+    ) -> Dict[str, Any]:
+        """执行 1.9 Compute 确定性计算、情景推演、配方与增量重算操作（需 ``store_path``）。"""
+        return json.loads(_engine_compute(self._engine, _loop_payload(request, kwargs)))
+
+    async def acompute(
+        self, request: Optional[Mapping[str, Any]] = None, **kwargs: Any
+    ) -> Dict[str, Any]:
+        """``compute`` 的异步版本。"""
+        return json.loads(
+            await _aengine_compute(self._engine, _loop_payload(request, kwargs))
+        )
+
+    def runtime(
+        self, request: Optional[Mapping[str, Any]] = None, **kwargs: Any
+    ) -> Dict[str, Any]:
+        """执行 2.0 Runtime 任务契约编译、路由、提交、暂停、取消与恢复操作（需 ``store_path``）。"""
+        return json.loads(_engine_runtime(self._engine, _loop_payload(request, kwargs)))
+
+    async def aruntime(
+        self, request: Optional[Mapping[str, Any]] = None, **kwargs: Any
+    ) -> Dict[str, Any]:
+        """``runtime`` 的异步版本。"""
+        return json.loads(
+            await _aengine_runtime(self._engine, _loop_payload(request, kwargs))
         )
 
     def __enter__(self) -> "Scraper":

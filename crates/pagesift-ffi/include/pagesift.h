@@ -132,6 +132,29 @@ char *pagesift_context(const pagesift_engine *engine, const char *request_json);
  */
 char *pagesift_resolve(const pagesift_engine *engine, const char *request_json);
 
+/*
+ * Executes a 1.8 Mesh operation (`link_peers`, `link_discover`, `link_query`, `match_align`,
+ * `match_unmerge`, `match_entities`, `bundle_export`, `bundle_import`, `bundle_verify`,
+ * `memory_put`, `memory_query`, `memory_stats`, `memory_evict`, `events_subscribe`,
+ * `events_publish`, `events_poll`, `events_ack`, `team_research`, `team_tasks`, `team_update`,
+ * `team_synthesize`, `trust_tokens`, `trust_revoke`, `trust_audit`, `trust_aggregate`,
+ * `learn_feedback`, `learn_scores`). Requires `store_path` in config_json.
+ */
+char *pagesift_mesh(const pagesift_engine *engine, const char *request_json);
+
+/*
+ * Executes a 1.9 Compute operation (`align`, `calc`, `update`, `scenario`, `recipes`,
+ * `recipe_get`, `run`, `runs`, `learn`, `learn_status`). Requires `store_path` in config_json.
+ */
+char *pagesift_compute(const pagesift_engine *engine, const char *request_json);
+
+/*
+ * Executes a 2.0 Runtime operation (`compile`, `route`, `submit`, `tasks`, `get`, `pause`,
+ * `cancel`, `recompile`, `resume`, `retry`, `compose`, `learn`, `learn_status`, `templates`,
+ * `events`, `history`). Requires `store_path` in config_json.
+ */
+char *pagesift_runtime(const pagesift_engine *engine, const char *request_json);
+
 #ifdef __cplusplus
 }
 #endif

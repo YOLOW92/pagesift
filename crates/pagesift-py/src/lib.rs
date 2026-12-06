@@ -8,6 +8,7 @@ mod document;
 mod engine;
 mod errors;
 mod loop_api;
+mod mcr_api;
 mod options;
 mod parse;
 
@@ -90,6 +91,12 @@ mod _pagesift {
         m.add_function(wrap_pyfunction!(crate::loop_api::aengine_context, m)?)?;
         m.add_function(wrap_pyfunction!(crate::loop_api::engine_resolve, m)?)?;
         m.add_function(wrap_pyfunction!(crate::loop_api::aengine_resolve, m)?)?;
+        m.add_function(wrap_pyfunction!(crate::mcr_api::engine_mesh, m)?)?;
+        m.add_function(wrap_pyfunction!(crate::mcr_api::aengine_mesh, m)?)?;
+        m.add_function(wrap_pyfunction!(crate::mcr_api::engine_compute, m)?)?;
+        m.add_function(wrap_pyfunction!(crate::mcr_api::aengine_compute, m)?)?;
+        m.add_function(wrap_pyfunction!(crate::mcr_api::engine_runtime, m)?)?;
+        m.add_function(wrap_pyfunction!(crate::mcr_api::aengine_runtime, m)?)?;
         m.add("__version__", env!("CARGO_PKG_VERSION"))
     }
 }

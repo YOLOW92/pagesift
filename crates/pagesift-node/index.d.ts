@@ -13,12 +13,16 @@ export type ErrorCode =
   | 'TIMEOUT'
   | 'SSRF_BLOCKED'
   | 'TOO_LARGE'
+  | 'ASSERTION_FAILED'
   | 'UPSTREAM_ERROR'
   | 'NETWORK_ERROR'
   | 'DNS_FAILURE'
   | 'BUSY'
   | 'UNSUPPORTED_OPTION'
   | 'INVALID_REQUEST'
+  | 'UNAUTHORIZED'
+  | 'FORBIDDEN'
+  | 'NOT_FOUND'
   | 'INTERNAL_ERROR'
 
 /** 抓取或转换失败时抛出（或 Promise 以它拒绝）。 */
@@ -195,6 +199,12 @@ export declare class Scraper {
   context(request: ContextRequest): Promise<Record<string, unknown>>
   /** 执行 1.7 Resolve 操作（`check`、`conclusions`、`get`、`history`、`graph`、`reconcile`、`revalidate`、`events`、`learn`、`delete`）。 */
   resolve(request: ResolveRequest): Promise<Record<string, unknown>>
+  /** 执行 1.8 Mesh 操作（`link_*`、`match_*`、`bundle_*`、`memory_*`、`events_*`、`team_*`、`trust_*`、`learn_*`）。 */
+  mesh(request?: MeshRequest | string | undefined | null): Promise<Record<string, unknown>>
+  /** 执行 1.9 Compute 操作（`align`、`calc`、`update`、`scenario`、`recipes`、`recipe_get`、`run`、`runs`、`learn`、`learn_status`）。 */
+  compute(request?: ComputeRequest | string | undefined | null): Promise<Record<string, unknown>>
+  /** 执行 2.0 Runtime 操作（`compile`、`route`、`submit`、`tasks`、`get`、`pause`、`cancel`、`recompile`、`resume`、`retry`、`compose`、`learn`、`learn_status`、`templates`、`events`、`history`）。 */
+  runtime(request?: RuntimeRequest | string | undefined | null): Promise<Record<string, unknown>>
 }
 
 /**
@@ -719,5 +729,116 @@ export interface ResolveRequest {
   verifierVersion?: string
   feedback?: Array<ResolveLearnFeedback>
   reason?: string
+  [key: string]: unknown
+}
+
+/** `Scraper.mesh` 1.8 Mesh 请求参数。 */
+export interface MeshRequest {
+  action?:
+    | 'link_peers'
+    | 'link_peers_list'
+    | 'link_discover'
+    | 'link_query'
+    | 'match_align'
+    | 'match_unmerge'
+    | 'match_entities'
+    | 'bundle_export'
+    | 'bundle_import'
+    | 'bundle_verify'
+    | 'memory_put'
+    | 'memory_query'
+    | 'memory_stats'
+    | 'memory_evict'
+    | 'events_subscribe'
+    | 'events_publish'
+    | 'events_poll'
+    | 'events_ack'
+    | 'team_research'
+    | 'team_tasks'
+    | 'team_update'
+    | 'team_synthesize'
+    | 'trust_tokens'
+    | 'trust_revoke'
+    | 'trust_audit'
+    | 'trust_aggregate'
+    | 'learn_feedback'
+    | 'learn_scores'
+    | string
+  op?: string
+  tenantId?: string
+  actorId?: string
+  nodeId?: string
+  endpointUrl?: string
+  domains?: Array<string>
+  query?: string
+  topic?: string
+  memoryId?: string
+  entityScope?: Array<string>
+  payload?: unknown
+  [key: string]: unknown
+}
+
+/** `Scraper.compute` 1.9 Compute 请求参数。 */
+export interface ComputeRequest {
+  action?:
+    | 'align'
+    | 'calc'
+    | 'update'
+    | 'scenario'
+    | 'recipes'
+    | 'recipe_get'
+    | 'run'
+    | 'runs'
+    | 'learn'
+    | 'learn_status'
+    | string
+  op?: string
+  calcId?: string
+  formulaId?: string
+  recipeId?: string
+  scenarioId?: string
+  metric?: string
+  basePeriod?: string
+  currPeriod?: string
+  base?: number
+  curr?: number
+  unit?: string
+  inputs?: Array<Record<string, unknown>>
+  [key: string]: unknown
+}
+
+/** `Scraper.runtime` 2.0 Runtime 请求参数。 */
+export interface RuntimeRequest {
+  action?:
+    | 'compile'
+    | 'route'
+    | 'submit'
+    | 'tasks'
+    | 'get'
+    | 'pause'
+    | 'cancel'
+    | 'recompile'
+    | 'resume'
+    | 'retry'
+    | 'compose'
+    | 'learn'
+    | 'learn_status'
+    | 'templates'
+    | 'events'
+    | 'history'
+    | string
+  op?: string
+  tenantId?: string
+  taskId?: string
+  id?: string
+  goal?: string
+  targetUrls?: Array<string>
+  targetObjects?: Array<string>
+  allowedHosts?: Array<string>
+  allowedTools?: Array<string>
+  routeMode?: 'Native' | 'Assisted' | 'Model' | 'Budget'
+  continuous?: boolean
+  budget?: Record<string, unknown>
+  contract?: Record<string, unknown>
   [key: string]: unknown
 }

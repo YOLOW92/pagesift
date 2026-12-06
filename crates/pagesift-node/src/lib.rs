@@ -13,6 +13,7 @@ mod convert;
 mod crawl;
 mod error;
 mod loop_api;
+mod mcr;
 mod options;
 mod page;
 mod parse;

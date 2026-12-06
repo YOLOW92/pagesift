@@ -17,6 +17,7 @@ mod args;
 mod crawl;
 mod doc;
 mod loop_api;
+mod mcr_api;
 mod ops;
 
 use doc::failure_value;
@@ -372,5 +373,53 @@ pub unsafe extern "C" fn pagesift_resolve(
         // SAFETY: 转述调用方的保证
         let (s, req) = unsafe { (scraper(engine)?, optional(request_json, "request_json")?) };
         Ok(loop_api::resolve(runtime(), s, req))
+    })
+}
+
+/// 执行 1.8 Mesh 操作（`link_*`/`match_*`/`bundle_*`/`memory_*`/`events_*`/`team_*`/`trust_*`/`learn_*`）。
+///
+/// # Safety
+/// 指针参数的要求见 `pagesift.h`。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pagesift_mesh(
+    engine: *const PagesiftEngine,
+    request_json: *const c_char,
+) -> *mut c_char {
+    guarded("pagesift_mesh", || {
+        // SAFETY: 转述调用方的保证
+        let (s, req) = unsafe { (scraper(engine)?, optional(request_json, "request_json")?) };
+        Ok(mcr_api::mesh(runtime(), s, req))
+    })
+}
+
+/// 执行 1.9 Compute 操作（`align`/`calc`/`update`/`scenario`/`recipes`/`recipe_get`/`run`/`runs`/`learn`/`learn_status`）。
+///
+/// # Safety
+/// 指针参数的要求见 `pagesift.h`。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pagesift_compute(
+    engine: *const PagesiftEngine,
+    request_json: *const c_char,
+) -> *mut c_char {
+    guarded("pagesift_compute", || {
+        // SAFETY: 转述调用方的保证
+        let (s, req) = unsafe { (scraper(engine)?, optional(request_json, "request_json")?) };
+        Ok(mcr_api::compute(runtime(), s, req))
+    })
+}
+
+/// 执行 2.0 Runtime 操作（`compile`/`route`/`submit`/`tasks`/`get`/`pause`/`cancel`/`recompile`/`resume`/`retry`/`compose`/`learn`/`templates`/`events`/`history`）。
+///
+/// # Safety
+/// 指针参数的要求见 `pagesift.h`。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pagesift_runtime(
+    engine: *const PagesiftEngine,
+    request_json: *const c_char,
+) -> *mut c_char {
+    guarded("pagesift_runtime", || {
+        // SAFETY: 转述调用方的保证
+        let (s, req) = unsafe { (scraper(engine)?, optional(request_json, "request_json")?) };
+        Ok(mcr_api::runtime(runtime(), s, req))
     })
 }
